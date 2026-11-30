@@ -221,7 +221,7 @@ export async function exportarPresupuestoPdf({
 
   // Si no se presionó "Calcular" aún, calcular en vivo desde el formulario cargado para que NUNCA falte el precio
   let resultadoEfectivo = ultimoResultado;
-  if (!resultadoEfectivo && form && (Number(form.pesoTotal) > 0 || Number(form.tiempoHoras) > 0 || Number(form.insumosExternos) > 0 || Number(form.manoObra) > 0)) {
+  if (!resultadoEfectivo && form && (Number(form.pesoTotal) > 0 || Number(form.tiempoHoras) > 0 || Number(form.tiempoMinutos) > 0 || Number(form.insumosExternos) > 0 || Number(form.manoObra) > 0)) {
     const tiempoDecimal = (parseFloat(form.tiempoHoras) || 0) + ((parseFloat(form.tiempoMinutos) || 0) / 60);
     const impConfig = config?.impresoras?.[form.impresoraId] || {};
     resultadoEfectivo = calcularPresupuestoFinal({
@@ -229,6 +229,11 @@ export async function exportarPresupuestoPdf({
       tiempoTotal: tiempoDecimal,
       costoKWh: config?.kwh,
       margenGanancia: form.margenGanancia !== '' && form.margenGanancia !== undefined ? form.margenGanancia : config?.margen,
+      recargoExtrasPct:
+        form.recargoExtrasPct !== '' && form.recargoExtrasPct !== undefined
+          ? form.recargoExtrasPct
+          : config?.recargoExtrasPct ?? 0,
+      comisionCanalPct: config?.comisionCanalPct ?? 25,
       valorMaquina: impConfig.valorMaquina,
       vidaUtilHoras: impConfig.vidaUtilHoras,
       costoService500h: impConfig.costoService500h,
@@ -409,6 +414,108 @@ export async function exportarPresupuestoPdf({
 
   doc.save(nombreArchivo);
   return { nombreArchivo, compartido: false };
+}
+
+export function generarTextoPresupuestoDirecto({
+  form = {},
+  resultado = null,
+  incluirPrecioCanal = false,
+} = {}) {
+  const nombre = (form?.nombreProyecto || resultado?.nombre || 'Trabajo en Impresión 3D a medida').trim();
+  const material = form?.material === 'ABS/ASA' ? 'ABS / ASA técnico' : 'PLA / PETG de alta calidad';
+  const plazo = (form?.tiempoEspera || '').trim();
+  const extras = (form?.detalleExtras || resultado?.detalle?.notaExtras || '').trim();
+  const notaCliente = (form?.notaPresupuesto || '').trim();
+  const medios = Array.isArray(form?.mediosPago) && form.mediosPago.length > 0
+    ? form.mediosPago.join(', ')
+    : 'Efectivo, Transferencia';
+
+  const precioContado = redondearPrecioCliente(resultado?.precioVenta || 0);
+  const precioML = resultado?.precioCanalMP || 0;
+  const comisionPct = resultado?.comisionCanalPct ?? 25;
+
+  const lineas = [
+    `Alcance del trabajo`,
+    `- Trabajo cotizado: ${nombre}.`,
+    `- Fabricación aditiva en ${material} con control de calidad y terminación prolija.`,
+  ];
+
+  if (form?.tipoProyecto === 'carteleria_led' && form?.datosCarteleria) {
+    lineas.push(`- Cartelería corpórea LED diseñada a medida con estructura lista para iluminación 12V.`);
+  }
+  if (extras) {
+    lineas.push(`- Incluye adicionales: ${extras}.`);
+  }
+  if (plazo) {
+    lineas.push(`- Plazo estimado de entrega: ${plazo}.`);
+  }
+
+  lineas.push(
+    ``,
+    `Condiciones comerciales`,
+    `- Total contado / transferencia: ${formatoARS(precioContado)}.`
+  );
+
+  if (incluirPrecioCanal && precioML > 0) {
+    lineas.push(`- Total con Tarjeta / MercadoLibre (+${comisionPct}%): ${formatoARS(precioML)}.`);
+  }
+
+  lineas.push(
+    `- Medios de pago aceptados: ${medios}.`,
+    `- Seña del 50% para confirmar pedido e iniciar fabricación; saldo al retirar o entregar.`
+  );
+
+  if (notaCliente) {
+    lineas.push(``, `Observaciones`, `- ${notaCliente}`);
+  }
+
+  lineas.push(
+    ``,
+    `Ante cualquier consulta o ajuste en medidas, colores o cantidades, estamos a tu disposición.`
+  );
+
+  return lineas.join('\n');
+}
+
+export function generarMensajeWhatsApp({
+  form = {},
+  resultado = null,
+  nombreEmisor = 'PixelCraft 3D',
+  incluirPrecioCanal = false,
+} = {}) {
+  const cliente = (form?.clienteNombre || '').trim();
+  const nombre = (form?.nombreProyecto || resultado?.nombre || 'tu trabajo 3D').trim();
+  const precioContado = redondearPrecioCliente(resultado?.precioVenta || 0);
+  const precioML = resultado?.precioCanalMP || 0;
+  const plazo = (form?.tiempoEspera || '').trim();
+  const extras = (form?.detalleExtras || '').trim();
+  const notaCliente = (form?.notaPresupuesto || '').trim();
+  const medios = Array.isArray(form?.mediosPago) && form.mediosPago.length > 0
+    ? form.mediosPago.join(' / ')
+    : 'Efectivo / Transferencia';
+
+  const lineas = [
+    `Hola${cliente ? ` ${cliente}` : ''}! Te paso el presupuesto de *PixelCraft 3D* 👇`,
+    ``,
+    `📦 *Proyecto:* ${nombre}`,
+    `🧵 *Material:* ${form?.material || 'PLA/PETG'}`,
+  ];
+
+  if (extras) lineas.push(`✨ *Incluye:* ${extras}`);
+  if (plazo) lineas.push(`⏱️ *Entrega estimada:* ${plazo}`);
+  lineas.push(``, `💵 *Total Contado / Transferencia:* ${formatoARS(precioContado)}`);
+  if (incluirPrecioCanal && precioML > 0) {
+    lineas.push(`💳 *Con Tarjeta / MercadoLibre:* ${formatoARS(precioML)}`);
+  }
+  lineas.push(`🏦 *Medios de pago:* ${medios}`);
+  if (notaCliente) lineas.push(`📝 *Nota:* ${notaCliente}`);
+  lineas.push(
+    ``,
+    `📅 *Validez:* 7 días corridos. Para iniciar la fabricación trabajamos con seña del 50%.`,
+    `Cualquier duda o cambio de medida/color avisame! — *${nombreEmisor}*`
+  );
+
+  return lineas.join('\n');
 }
 
 export function soportaCompartirPdf() {

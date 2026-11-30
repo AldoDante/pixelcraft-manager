@@ -950,6 +950,7 @@ function AdminPanel() {
                     cancelarEdicion={cancelarEdicion}
                     onAbrirConfigImpresora={abrirConfigImpresora}
                     onAbrirAsistenteIA={() => setChatAbierto(true)}
+                    nombreEmisor={nombreEmisor}
                   />
                 ) : (
                   <ListaProyectos

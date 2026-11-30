@@ -4,6 +4,12 @@ import {
   calcularPresupuestoFinal,
   redondearPrecioCliente,
 } from '../utils/calculos';
+import {
+  exportarPresupuestoPdf,
+  generarMensajeWhatsApp,
+  generarTextoPresupuestoDirecto,
+  soportaCompartirPdf,
+} from '../utils/pdfPresupuesto';
 
 const OPCIONES_MEDIOS_PAGO = [
   { id: 'efectivo', label: 'Efectivo' },
@@ -31,10 +37,14 @@ function CalculadoraForm({
   cancelarEdicion,
   onAbrirConfigImpresora,
   onAbrirAsistenteIA,
+  nombreEmisor = 'PixelCraft 3D',
 }) {
   const [mostrarCliente, setMostrarCliente] = useState(Boolean(form.clienteNombre));
   const [mostrarDescuento, setMostrarDescuento] = useState(Number(form.descuento) > 0);
   const [mostrarReferencias, setMostrarReferencias] = useState(false);
+  const [pdfEstado, setPdfEstado] = useState(''); // '' | 'generando' | 'listo'
+  const [whatsappCopiado, setWhatsappCopiado] = useState(false);
+  const puedeCompartirNativo = soportaCompartirPdf();
 
   const formatoARS = (val) =>
     (val || 0).toLocaleString('es-AR', {
@@ -121,6 +131,60 @@ function CalculadoraForm({
       ? form.recargoExtrasPct
       : config?.recargoExtrasPct ?? 0
   );
+
+  const handleGenerarPdfDirecto = async (compartir = false) => {
+    if (!tieneDatosPieza) {
+      alert('Cargá al menos gramos, horas o insumos para generar el presupuesto.');
+      return;
+    }
+    setPdfEstado('generando');
+    try {
+      const textoDirecto = generarTextoPresupuestoDirecto({
+        form,
+        resultado: resultadoVivo,
+        incluirPrecioCanal: mediosSeleccionados.includes('Tarjeta de crédito (MP)'),
+      });
+      const res = await exportarPresupuestoPdf({
+        contenidoIA: textoDirecto,
+        form,
+        ultimoResultado: resultadoVivo,
+        config,
+        incluirDatosCalculadora: true,
+        nombreEmisor,
+        compartir,
+      });
+      if (!res?.cancelado) {
+        setPdfEstado('listo');
+        setTimeout(() => setPdfEstado(''), 2200);
+      } else {
+        setPdfEstado('');
+      }
+    } catch (err) {
+      console.error('Error generando PDF directo:', err);
+      alert('No se pudo generar el PDF.');
+      setPdfEstado('');
+    }
+  };
+
+  const handleCopiarWhatsApp = async () => {
+    if (!tieneDatosPieza) {
+      alert('Cargá al menos gramos, horas o insumos para copiar el presupuesto.');
+      return;
+    }
+    const mensaje = generarMensajeWhatsApp({
+      form,
+      resultado: resultadoVivo,
+      nombreEmisor,
+      incluirPrecioCanal: mediosSeleccionados.includes('Tarjeta de crédito (MP)'),
+    });
+    try {
+      await navigator.clipboard.writeText(mensaje);
+      setWhatsappCopiado(true);
+      setTimeout(() => setWhatsappCopiado(false), 2200);
+    } catch {
+      window.prompt('Copiá el mensaje para WhatsApp:', mensaje);
+    }
+  };
 
   return (
     <form onSubmit={handleCalcular} noValidate className="pc-calc-form">
@@ -443,6 +507,29 @@ function CalculadoraForm({
                     </div>
                   ))}
                 </div>
+
+                <div className="row g-2">
+                  <div className="col-sm-5">
+                    <label className="pc-label">Plazo estimado (para PDF/WA)</label>
+                    <input
+                      type="text"
+                      className="form-control pc-input"
+                      placeholder="Ej: 48 a 72 hs"
+                      value={form.tiempoEspera || ''}
+                      onChange={(e) => setForm({ ...form, tiempoEspera: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-sm-7">
+                    <label className="pc-label">Nota opcional para el cliente</label>
+                    <input
+                      type="text"
+                      className="form-control pc-input"
+                      placeholder="Ej: Colores a elección, incluye fuente 12V..."
+                      value={form.notaPresupuesto || ''}
+                      onChange={(e) => setForm({ ...form, notaPresupuesto: e.target.value })}
+                    />
+                  </div>
+                </div>
               </div>
             )}
 
@@ -721,14 +808,54 @@ function CalculadoraForm({
                   </button>
                 )}
 
+                {/* PRESUPUESTO DIRECTO SIN IA (PDF + WHATSAPP) */}
+                <div className="d-flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn pc-btn-success-ghost flex-grow-1"
+                    disabled={!tieneDatosPieza || pdfEstado === 'generando'}
+                    onClick={() => handleGenerarPdfDirecto(false)}
+                    title="Genera y descarga el Presupuesto PDF oficial al instante sin usar IA"
+                  >
+                    {pdfEstado === 'generando'
+                      ? 'Generando PDF...'
+                      : pdfEstado === 'listo'
+                      ? '✓ PDF listo'
+                      : '📄 Descargar PDF'}
+                  </button>
+
+                  {puedeCompartirNativo && (
+                    <button
+                      type="button"
+                      className="btn pc-btn-success-ghost"
+                      disabled={!tieneDatosPieza || pdfEstado === 'generando'}
+                      onClick={() => handleGenerarPdfDirecto(true)}
+                      title="Abre el menú de compartir del celular (WhatsApp, Mail, Telegram)"
+                    >
+                      📲 Compartir
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn pc-btn-ghost flex-grow-1"
+                    disabled={!tieneDatosPieza}
+                    onClick={handleCopiarWhatsApp}
+                    title="Copia un mensaje comercial prolijo listo para pegar en WhatsApp"
+                  >
+                    {whatsappCopiado ? '✓ ¡Copiado!' : '📋 Copiar WhatsApp'}
+                  </button>
+                </div>
+
                 <div className="d-flex gap-2">
                   {onAbrirAsistenteIA && (
                     <button
                       type="button"
                       className="btn pc-btn-ghost flex-grow-1"
+                      style={{ fontSize: '0.75rem', opacity: 0.85 }}
                       onClick={onAbrirAsistenteIA}
                     >
-                      🤖 Presupuesto PDF (IA)
+                      🤖 Redactar con IA (opcional)
                     </button>
                   )}
                   {!calculoFinalizado && (
