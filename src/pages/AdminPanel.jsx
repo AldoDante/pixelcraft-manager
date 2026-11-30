@@ -78,6 +78,8 @@ function AdminPanel() {
         insumosExternos: campos.insumosExternos !== '' ? campos.insumosExternos : prev.insumosExternos,
       }));
       setTabActiva('calculadora');
+      setSubTabCalc('cotizar');
+      setSidebarColapsado(false);
       setAvisoStudio(
         `✅ Datos importados desde PixelCraft LED Studio: ${campos.nombreProyecto} (${campos.pesoTotal} g · ${campos.tiempoHoras}h ${campos.tiempoMinutos}m)`
       );
@@ -121,8 +123,12 @@ function AdminPanel() {
     sessionStorage.removeItem('pixelcraft_admin_logged');
   };
 
-  // === CONTROL DE PESTAÑAS (TABS), VENTA RÁPIDA, STUDIO 3D, MENÚ USUARIO Y CHAT IA ===
-  const [tabActiva, setTabActiva] = useState('calculadora');
+  // === CONTROL DE PESTAÑAS (TABS), SIDEBAR MINIMALISTA, STUDIO 3D, MENÚ USUARIO Y CHAT IA ===
+  const [tabActiva, setTabActiva] = useState('calculadora'); // 'calculadora' | 'ventas' | 'studio' | 'config'
+  const [subTabCalc, setSubTabCalc] = useState('cotizar'); // 'cotizar' | 'historial'
+  const [sidebarColapsado, setSidebarColapsado] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [configImpresoraFoco, setConfigImpresoraFoco] = useState('kobra-combo');
   const [studioCargado, setStudioCargado] = useState(false);
   const [avisoStudio, setAvisoStudio] = useState('');
   const [ventaInicial, setVentaInicial] = useState(null);
@@ -130,6 +136,7 @@ function AdminPanel() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef(null);
   const catalogoMigradoRef = useRef(false);
+  const configSincronizadaRef = useRef(false);
 
   // Cerrar menú de usuario al hacer clic afuera o presionar Escape
   useEffect(() => {
@@ -154,6 +161,8 @@ function AdminPanel() {
   const [config, setConfig] = useState({
     kwh: 425,
     margen: 100,
+    recargoExtrasPct: 0,
+    comisionCanalPct: 25,
     impresoras: {}
   });
 
@@ -180,6 +189,7 @@ function AdminPanel() {
     tiempoMinutos: "",
     usaSecado: false,
     margenGanancia: 100,
+    recargoExtrasPct: 0,
     descuento: "",
     insumosExternos: "",
     detalleExtras: "",
@@ -195,7 +205,18 @@ function AdminPanel() {
 
     const unsubConfig = onSnapshot(doc(db, "configuracion", "global"), (docSnap) => {
       if (docSnap.exists()) {
-        setConfig(prev => ({ ...prev, ...docSnap.data() }));
+        const data = docSnap.data();
+        setConfig(prev => ({ ...prev, ...data }));
+        // Precarga automática de Margen Base y Recargo Extras al entrar por primera vez
+        if (!configSincronizadaRef.current) {
+          configSincronizadaRef.current = true;
+          setForm((prev) => ({
+            ...prev,
+            margenGanancia: data.margen !== undefined ? data.margen : prev.margenGanancia,
+            recargoExtrasPct:
+              data.recargoExtrasPct !== undefined ? data.recargoExtrasPct : prev.recargoExtrasPct,
+          }));
+        }
       }
     });
 
@@ -254,12 +275,25 @@ function AdminPanel() {
 
   const guardarAjustesGlobales = async () => {
     try {
+      const kwhNum = parseFloat(config.kwh) || 425;
+      const margenNum = parseFloat(config.margen) || 100;
+      const recargoExtrasNum = Math.max(0, parseFloat(config.recargoExtrasPct) || 0);
+      const comisionCanalNum = Math.max(0, parseFloat(config.comisionCanalPct) || 0);
       await setDoc(doc(db, "configuracion", "global"), {
-        kwh: parseFloat(config.kwh) || 425,
-        margen: parseFloat(config.margen) || 100,
+        kwh: kwhNum,
+        margen: margenNum,
+        recargoExtrasPct: recargoExtrasNum,
+        comisionCanalPct: comisionCanalNum,
         impresoras: config.impresoras || {}
       });
-      alert("✅ Ajustes Globales actualizados para todos los dispositivos.");
+      if (!editandoId) {
+        setForm((prev) => ({
+          ...prev,
+          margenGanancia: margenNum,
+          recargoExtrasPct: recargoExtrasNum,
+        }));
+      }
+      alert("✅ Configuración guardada en la nube para ambos socios.");
     } catch (error) {
       console.error("Error guardando ajustes:", error);
       alert("Error al guardar ajustes en la nube.");
@@ -269,6 +303,8 @@ function AdminPanel() {
   const cargarParaEditar = (proyecto) => {
     setEditandoId(proyecto.firestoreId);
     setCalculoFinalizado(false);
+    setTabActiva('calculadora');
+    setSubTabCalc('cotizar');
     const horasTotales = proyecto.tiempoTotal || proyecto.horas || 0;
 
     const formCargado = {
@@ -286,6 +322,10 @@ function AdminPanel() {
       tiempoMinutos: Math.round((horasTotales % 1) * 60),
       usaSecado: proyecto.secado || false,
       margenGanancia: proyecto.margenUsado !== undefined ? proyecto.margenUsado : (config.margen || 100),
+      recargoExtrasPct:
+        proyecto.recargoExtrasPct !== undefined
+          ? proyecto.recargoExtrasPct
+          : proyecto.detalle?.recargoExtrasPct ?? 0,
       descuento: proyecto.descuento || "",
       insumosExternos: proyecto.insumosExternos || proyecto.detalle?.extras || "",
       detalleExtras: proyecto.detalleExtras || proyecto.detalle?.notaExtras || "",
@@ -303,6 +343,8 @@ function AdminPanel() {
       tiempoTotal: horasTotales,
       costoKWh: config.kwh,
       margenGanancia: formCargado.margenGanancia,
+      recargoExtrasPct: formCargado.recargoExtrasPct,
+      comisionCanalPct: config.comisionCanalPct ?? 25,
       precioFilamento: formCargado.precioFilamento,
       valorMaquina: impConfig.valorMaquina,
       vidaUtilHoras: impConfig.vidaUtilHoras,
@@ -329,7 +371,8 @@ function AdminPanel() {
       tiempoHoras: "",
       tiempoMinutos: "",
       usaSecado: false,
-      margenGanancia: config.margen || 100,
+      margenGanancia: config.margen ?? 100,
+      recargoExtrasPct: config.recargoExtrasPct ?? 0,
       descuento: "",
       insumosExternos: "",
       detalleExtras: "",
@@ -356,6 +399,8 @@ function AdminPanel() {
       pesoTotal: "",
       tiempoHoras: "",
       tiempoMinutos: "",
+      margenGanancia: config.margen ?? 100,
+      recargoExtrasPct: config.recargoExtrasPct ?? 0,
       descuento: "",
       insumosExternos: "",
       detalleExtras: "",
@@ -391,7 +436,12 @@ function AdminPanel() {
       ...form,
       tiempoTotal: tiempoDecimal,
       costoKWh: config.kwh,
-      margenGanancia: form.margenGanancia || config.margen,
+      margenGanancia: form.margenGanancia !== "" ? form.margenGanancia : config.margen,
+      recargoExtrasPct:
+        form.recargoExtrasPct !== "" && form.recargoExtrasPct !== undefined
+          ? form.recargoExtrasPct
+          : config.recargoExtrasPct ?? 0,
+      comisionCanalPct: config.comisionCanalPct ?? 25,
       precioFilamento: form.precioFilamento,
       valorMaquina: impConfig.valorMaquina,
       vidaUtilHoras: impConfig.vidaUtilHoras,
@@ -416,6 +466,7 @@ function AdminPanel() {
       secado: form.usaSecado,
       descuento: form.descuento,
       insumosExternos: form.insumosExternos,
+      recargoExtrasPct: resultadoCalculo.recargoExtrasPct,
       detalleExtras: form.detalleExtras,
       manoObra: form.manoObra,
       costoProduccion: resultadoCalculo.costoProduccion,
@@ -563,97 +614,148 @@ function AdminPanel() {
 
   const inicialUsuario = (nombreEmisor || user?.email || 'U').trim().charAt(0).toUpperCase();
 
-  return (
-    <div className="d-flex flex-column min-vh-100" style={{ backgroundColor: '#0b0e14' }}>
-      <nav className="navbar-public navbar-admin">
-        <div
-          className="brand"
-          style={{ cursor: 'pointer' }}
-          onClick={() => setTabActiva('calculadora')}
-          title="Ir a Calculadora y Proyectos"
-        >
-          <div className="pixel-logo">P</div>
-          <div className="brand-text"><span>PIXEL</span><span>CRAFT</span></div>
-        </div>
+  const navegarA = (destino) => {
+    setMobileMenuOpen(false);
+    if (destino === 'studio') {
+      setStudioCargado(true);
+      setTabActiva('studio');
+      setSidebarColapsado(true); // Máximo espacio horizontal para el diseño 3D
+      return;
+    }
+    setTabActiva(destino);
+    setSidebarColapsado(false);
+  };
 
-        {/* NAVEGACIÓN PRINCIPAL EN BARRA SUPERIOR */}
-        <div className="admin-nav-tabs" role="navigation" aria-label="Navegación principal">
+  const abrirConfigImpresora = (impresoraId) => {
+    setConfigImpresoraFoco(impresoraId || 'kobra-combo');
+    setTabActiva('config');
+    setSidebarColapsado(false);
+    setMobileMenuOpen(false);
+  };
+
+  return (
+    <div className="pc-admin-shell">
+      {/* BACKDROP MÓVIL */}
+      {mobileMenuOpen && (
+        <div
+          className="pc-sidebar-backdrop d-lg-none"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      {/* SIDEBAR IZQUIERDO MINIMALISTA (ESTILO EREXIT) */}
+      <aside
+        className={`pc-sidebar ${sidebarColapsado ? 'collapsed' : ''} ${
+          mobileMenuOpen ? 'mobile-open' : ''
+        }`}
+        aria-label="Menú principal"
+      >
+        <div className="pc-sidebar-top">
+          <div
+            className="brand"
+            style={{ cursor: 'pointer' }}
+            onClick={() => navegarA('calculadora')}
+            title="Ir a PixelCraft Cost Lab"
+          >
+            <div className="pixel-logo" style={{ width: 32, height: 32, fontSize: '1.1rem' }}>P</div>
+            <div className="brand-text" style={{ fontSize: '0.88rem' }}>
+              <span>PIXEL</span>
+              <span>CRAFT</span>
+            </div>
+          </div>
+
           <button
             type="button"
-            className={`admin-nav-btn ${tabActiva === 'calculadora' ? 'active-cyan' : ''}`}
-            onClick={() => setTabActiva('calculadora')}
-            title="PixelCraft Cost Lab — Calculadora de Costos y Presupuestos 3D"
+            className="pc-sidebar-collapse-btn d-none d-lg-inline-flex"
+            onClick={() => setSidebarColapsado(true)}
+            title="Ocultar menú lateral"
           >
-            <span>🧮</span>
+            ‹
+          </button>
+          <button
+            type="button"
+            className="pc-sidebar-collapse-btn d-lg-none"
+            onClick={() => setMobileMenuOpen(false)}
+            title="Cerrar menú"
+          >
+            ✕
+          </button>
+        </div>
+
+        <nav className="pc-sidebar-nav">
+          <div className="pc-nav-group-label">ESTUDIO Y COTIZACIÓN</div>
+          <button
+            type="button"
+            className={`pc-side-item ${tabActiva === 'calculadora' ? 'active' : ''}`}
+            onClick={() => navegarA('calculadora')}
+          >
+            <span className="pc-side-ico">🧮</span>
             <span>Cost Lab</span>
           </button>
 
           <button
             type="button"
-            className={`admin-nav-btn finance-tab ${tabActiva === 'ventas' ? 'active-amber' : ''}`}
-            onClick={() => setTabActiva('ventas')}
-            title="PixelCraft Finance — Ventas, Gastos y Balance del Taller"
+            className={`pc-side-item studio ${tabActiva === 'studio' ? 'active' : ''}`}
+            onClick={() => navegarA('studio')}
           >
-            <span>📊</span>
-            <span>Finance</span>
+            <span className="pc-side-ico">💡</span>
+            <span>LED Studio</span>
+          </button>
+
+          <div className="pc-nav-group-label mt-3">MI TALLER</div>
+          <button
+            type="button"
+            className={`pc-side-item finance ${tabActiva === 'ventas' ? 'active' : ''}`}
+            onClick={() => navegarA('ventas')}
+          >
+            <span className="pc-side-ico">📊</span>
+            <span className="flex-grow-1 text-start">Finance</span>
             {(ventas.length + gastos.length) > 0 && (
-              <span className="badge bg-danger rounded-pill" style={{ fontSize: '0.68rem' }}>
-                {ventas.length + gastos.length}
-              </span>
+              <span className="pc-side-badge">{ventas.length + gastos.length}</span>
             )}
           </button>
 
           <button
             type="button"
-            className={`admin-nav-btn studio-tab ${tabActiva === 'studio' ? 'active-green' : ''}`}
-            onClick={() => {
-              setStudioCargado(true);
-              setTabActiva('studio');
-            }}
-            title="PixelCraft LED Studio — Generador 3D de Carteles Corpóreos LED"
+            className={`pc-side-item ${tabActiva === 'config' ? 'active' : ''}`}
+            onClick={() => navegarA('config')}
           >
-            <span>💡</span>
-            <span>LED Studio</span>
+            <span className="pc-side-ico">⚙️</span>
+            <span>Configuración</span>
           </button>
 
+          <div className="pc-nav-group-label mt-3">HERRAMIENTAS</div>
           <button
             type="button"
-            className={`admin-nav-btn ai-tab ${chatAbierto ? 'active-purple' : ''}`}
-            onClick={() => setChatAbierto((prev) => !prev)}
+            className={`pc-side-item ai ${chatAbierto ? 'active' : ''}`}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setChatAbierto((prev) => !prev);
+            }}
           >
-            <span>🤖</span>
+            <span className="pc-side-ico">🤖</span>
             <span>Asistente IA</span>
           </button>
 
-          <Link to="/" className="admin-nav-btn text-decoration-none">
-            <span>🛒</span>
+          <Link
+            to="/"
+            className="pc-side-item text-decoration-none"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <span className="pc-side-ico">🛒</span>
             <span>Ver Catálogo</span>
           </Link>
-        </div>
+        </nav>
 
-        {/* MENÚ DE USUARIO DESPLEGABLE A LA DERECHA (LISTO PARA FUTURO PERFIL) */}
-        <div className="admin-user-menu" ref={userMenuRef}>
-          <button
-            type="button"
-            className={`admin-user-trigger ${userMenuOpen ? 'open' : ''}`}
-            aria-expanded={userMenuOpen}
-            aria-haspopup="menu"
-            onClick={() => setUserMenuOpen((prev) => !prev)}
-          >
-            <span className="admin-user-avatar">{inicialUsuario}</span>
-            <span className="admin-user-trigger-text">{user?.email || nombreEmisor}</span>
-            <span className="admin-user-caret">{userMenuOpen ? '▴' : '▾'}</span>
-          </button>
-
+        {/* PIE DEL SIDEBAR: TARJETA DE USUARIO CON MENÚ DESPLEGABLE HACIA ARRIBA */}
+        <div className="pc-sidebar-footer" ref={userMenuRef}>
           {userMenuOpen && (
-            <div className="admin-user-dropdown" role="menu">
+            <div className="pc-sidebar-user-popover" role="menu">
               <div className="admin-user-header">
                 <div className="admin-user-name">{nombreEmisor}</div>
                 {user?.email && <div className="admin-user-email">{user.email}</div>}
               </div>
-
               <div className="admin-user-divider" />
-
               <button
                 type="button"
                 role="menuitem"
@@ -668,172 +770,280 @@ function AdminPanel() {
               </button>
             </div>
           )}
-        </div>
-      </nav>
 
-      <div className="container-fluid flex-grow-1 py-2 px-2">
-        {avisoStudio && (
-          <div
-            className="alert alert-success py-2 px-3 small fw-bold d-flex align-items-center justify-content-between mb-2"
-            role="alert"
-            style={{ backgroundColor: 'rgba(16, 185, 129, 0.16)', borderColor: '#10b981', color: '#6ee7b7' }}
+          <button
+            type="button"
+            className={`pc-user-card-btn ${userMenuOpen ? 'open' : ''}`}
+            aria-expanded={userMenuOpen}
+            aria-haspopup="menu"
+            onClick={() => setUserMenuOpen((prev) => !prev)}
           >
-            <span>{avisoStudio}</span>
+            <span className="admin-user-avatar">{inicialUsuario}</span>
+            <span className="pc-user-card-meta">
+              <span className="pc-user-card-name">{nombreEmisor}</span>
+              <span className="pc-user-card-mail">{user?.email}</span>
+            </span>
+            <span className="admin-user-caret">{userMenuOpen ? '▾' : '▴'}</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* ÁREA DE CONTENIDO PRINCIPAL */}
+      <div className="pc-main-area">
+        {/* BARRA MÓVIL O BOTÓN FLOTANTE PARA RE-EXPANDIR SIDEBAR CUANDO ESTÁ COLAPSADO */}
+        <div className={`pc-top-strip ${sidebarColapsado ? 'show-desktop' : ''}`}>
+          <div className="d-flex align-items-center gap-2">
             <button
               type="button"
-              className="btn-close btn-close-white btn-sm"
-              aria-label="Cerrar"
-              onClick={() => setAvisoStudio('')}
-            />
+              className="pc-menu-toggle-btn d-lg-none"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Abrir menú"
+            >
+              ☰ Menú
+            </button>
+            {sidebarColapsado && (
+              <button
+                type="button"
+                className="pc-menu-toggle-btn d-none d-lg-inline-flex"
+                onClick={() => setSidebarColapsado(false)}
+                title="Mostrar menú lateral"
+              >
+                ☰ Menú PixelCraft
+              </button>
+            )}
+            <span className="pc-strip-title">
+              {tabActiva === 'studio'
+                ? 'PixelCraft LED Studio'
+                : tabActiva === 'ventas'
+                ? 'PixelCraft Finance'
+                : tabActiva === 'config'
+                ? 'Configuración del Taller'
+                : 'PixelCraft Cost Lab'}
+            </span>
           </div>
-        )}
 
-        {/* Mantiene vivo el iframe de Studio al cambiar entre Studio y Calculadora para no perder el diseño 3D */}
-        {studioCargado && (
-          <div
-            style={{
-              display: tabActiva === 'studio' ? 'block' : 'none',
-              width: '100%',
-              height: 'calc(100vh - 82px)',
-              minHeight: '640px',
-              borderRadius: '10px',
-              overflow: 'hidden',
-              border: '1px solid rgba(56, 189, 248, 0.4)',
-              boxShadow: '0 14px 40px rgba(0, 0, 0, 0.55)',
-              backgroundColor: '#060c17',
-            }}
-          >
-            <iframe
-              title="PixelCraft LED Studio 3D"
-              src="/studio/index.html?embedded=1"
-              allow="local-fonts"
-              style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
-            />
-          </div>
-        )}
+          {sidebarColapsado && (
+            <div className="d-none d-lg-flex align-items-center gap-2">
+              <button
+                type="button"
+                className={`pc-strip-pill ${tabActiva === 'calculadora' ? 'active' : ''}`}
+                onClick={() => navegarA('calculadora')}
+              >
+                🧮 Cost Lab
+              </button>
+              <button
+                type="button"
+                className={`pc-strip-pill ${tabActiva === 'ventas' ? 'active' : ''}`}
+                onClick={() => navegarA('ventas')}
+              >
+                📊 Finance
+              </button>
+              <button
+                type="button"
+                className={`pc-strip-pill ${tabActiva === 'config' ? 'active' : ''}`}
+                onClick={() => navegarA('config')}
+              >
+                ⚙️ Config
+              </button>
+            </div>
+          )}
+        </div>
 
-        {tabActiva === 'calculadora' ? (
-          <section className="pc-module-shell" aria-label="PixelCraft Cost Lab">
-            <header className="pc-module-topbar">
-              <div className="pc-module-brand">
-                <div className="pc-module-icon costlab" aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="4" y="2" width="16" height="20" rx="2" />
-                    <line x1="8" y1="6" x2="16" y2="6" />
-                    <line x1="8" y1="11" x2="8.01" y2="11" />
-                    <line x1="12" y1="11" x2="12.01" y2="11" />
-                    <line x1="16" y1="11" x2="16.01" y2="11" />
-                    <line x1="8" y1="15" x2="8.01" y2="15" />
-                    <line x1="12" y1="15" x2="12.01" y2="15" />
-                    <line x1="16" y1="15" x2="16.01" y2="15" />
-                    <line x1="8" y1="19" x2="12" y2="19" />
-                    <line x1="16" y1="19" x2="16.01" y2="19" />
-                  </svg>
-                </div>
-                <div>
-                  <div className="pc-module-title-row">
-                    <span className="pc-module-title-base">PixelCraft</span>
-                    <span className="pc-module-title-accent costlab">Cost Lab</span>
-                    <span className="pc-module-version">v1.0</span>
+        <div className={`pc-content-pad ${tabActiva === 'studio' ? 'studio-mode' : ''}`}>
+          {avisoStudio && (
+            <div
+              className="alert alert-success py-2 px-3 small fw-bold d-flex align-items-center justify-content-between mb-3"
+              role="alert"
+              style={{ backgroundColor: 'rgba(16, 185, 129, 0.14)', borderColor: '#10b981', color: '#6ee7b7' }}
+            >
+              <span>{avisoStudio}</span>
+              <button
+                type="button"
+                className="btn-close btn-close-white btn-sm"
+                aria-label="Cerrar"
+                onClick={() => setAvisoStudio('')}
+              />
+            </div>
+          )}
+
+          {/* Mantiene vivo el iframe de Studio al cambiar entre Studio y Cost Lab */}
+          {studioCargado && (
+            <div
+              style={{
+                display: tabActiva === 'studio' ? 'block' : 'none',
+                width: '100%',
+                height: 'calc(100vh - 64px)',
+                minHeight: '640px',
+                borderRadius: '10px',
+                overflow: 'hidden',
+                border: '1px solid rgba(56, 189, 248, 0.35)',
+                boxShadow: '0 14px 40px rgba(0, 0, 0, 0.55)',
+                backgroundColor: '#060c17',
+              }}
+            >
+              <iframe
+                title="PixelCraft LED Studio 3D"
+                src="/studio/index.html?embedded=1"
+                allow="local-fonts"
+                style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
+              />
+            </div>
+          )}
+
+          {tabActiva === 'calculadora' && (
+            <section className="pc-module-shell" aria-label="PixelCraft Cost Lab">
+              <header className="pc-module-topbar">
+                <div className="pc-module-brand">
+                  <div className="pc-module-icon costlab" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="4" y="2" width="16" height="20" rx="2" />
+                      <line x1="8" y1="6" x2="16" y2="6" />
+                      <line x1="8" y1="11" x2="8.01" y2="11" />
+                      <line x1="12" y1="11" x2="12.01" y2="11" />
+                      <line x1="16" y1="11" x2="16.01" y2="11" />
+                      <line x1="8" y1="15" x2="8.01" y2="15" />
+                      <line x1="12" y1="15" x2="12.01" y2="15" />
+                      <line x1="16" y1="15" x2="16.01" y2="15" />
+                      <line x1="8" y1="19" x2="12" y2="19" />
+                      <line x1="16" y1="19" x2="16.01" y2="19" />
+                    </svg>
                   </div>
-                  <div className="pc-module-subtitle">Calculadora de Costos y Presupuestos 3D</div>
-                </div>
-              </div>
-
-              <div className="pc-module-status-group">
-                <span className="pc-module-pill">
-                  📦 {proyectos.length} {proyectos.length === 1 ? 'proyecto' : 'proyectos'}
-                </span>
-                <span className="pc-module-pill cloud">
-                  <span className="pc-module-pill-dot" />
-                  Firebase Cloud · Sincronizado
-                </span>
-              </div>
-            </header>
-
-            <div className="pc-module-body">
-              <div className="row g-3">
-                {/* 1. MÓDULO DE AJUSTES GLOBALES (NUBE) */}
-                <div className="col-lg-3 col-md-4">
-                  <AjustesGlobales 
-                    config={config} 
-                    setConfig={setConfig} 
-                    guardarAjustesGlobales={guardarAjustesGlobales} 
-                  />
+                  <div>
+                    <div className="pc-module-title-row">
+                      <span className="pc-module-title-base">PixelCraft</span>
+                      <span className="pc-module-title-accent costlab">Cost Lab</span>
+                      <span className="pc-module-version">v2.0</span>
+                    </div>
+                    <div className="pc-module-subtitle">Calculadora de costos y presupuestos 3D en vivo</div>
+                  </div>
                 </div>
 
-                {/* 2. FORMULARIO DE COTIZACIÓN */}
-                <div className="col-lg-5 col-md-8">
-                  <CalculadoraForm 
+                {/* Sub-pestañas limpias: Cotizar vs Historial */}
+                <div className="pc-subtabs">
+                  <button
+                    type="button"
+                    className={`pc-subtab-btn ${subTabCalc === 'cotizar' ? 'active' : ''}`}
+                    onClick={() => setSubTabCalc('cotizar')}
+                  >
+                    {editandoId ? '✏️ Editando proyecto' : 'Nueva cotización'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`pc-subtab-btn ${subTabCalc === 'historial' ? 'active' : ''}`}
+                    onClick={() => setSubTabCalc('historial')}
+                  >
+                    Historial ({proyectos.length})
+                  </button>
+                </div>
+              </header>
+
+              <div className="pc-module-body">
+                {subTabCalc === 'cotizar' ? (
+                  <CalculadoraForm
                     form={form}
                     setForm={setForm}
+                    config={config}
                     handleCalcular={handleCalcular}
                     editandoId={editandoId}
                     calculoFinalizado={calculoFinalizado}
                     iniciarNuevoCalculo={iniciarNuevoCalculo}
                     cancelarEdicion={cancelarEdicion}
-                    ultimoResultado={ultimoResultado}
+                    onAbrirConfigImpresora={abrirConfigImpresora}
+                    onAbrirAsistenteIA={() => setChatAbierto(true)}
                   />
-                </div>
-
-                {/* 3. HISTORIAL DE TRABAJOS */}
-                <div className="col-lg-4 col-md-12">
-                  <ListaProyectos 
-                    proyectos={proyectos} 
-                    eliminarProyecto={eliminarProyecto} 
-                    limpiarTodo={limpiarTodo} 
+                ) : (
+                  <ListaProyectos
+                    proyectos={proyectos}
+                    eliminarProyecto={eliminarProyecto}
+                    limpiarTodo={limpiarTodo}
                     cargarParaEditar={cargarParaEditar}
                     irAVentas={abrirVentaParaProyecto}
                   />
-                </div>
+                )}
               </div>
-            </div>
-          </section>
-        ) : tabActiva === 'ventas' ? (
-          <section className="pc-module-shell finance-theme" aria-label="PixelCraft Finance">
-            <header className="pc-module-topbar">
-              <div className="pc-module-brand">
-                <div className="pc-module-icon finance" aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M3 3v18h18" />
-                    <path d="M7 15l4-4 3 3 6-7" />
-                    <path d="M16 7h4v4" />
-                  </svg>
-                </div>
-                <div>
-                  <div className="pc-module-title-row">
-                    <span className="pc-module-title-base">PixelCraft</span>
-                    <span className="pc-module-title-accent finance">Finance</span>
-                    <span className="pc-module-version">v1.0</span>
-                  </div>
-                  <div className="pc-module-subtitle">Ventas, Gastos y Balance del Taller</div>
-                </div>
-              </div>
+            </section>
+          )}
 
-              <div className="pc-module-status-group">
-                <span className="pc-module-pill">
-                  🧾 {ventas.length} {ventas.length === 1 ? 'venta' : 'ventas'} · {gastos.length} {gastos.length === 1 ? 'gasto' : 'gastos'}
-                </span>
+          {tabActiva === 'ventas' && (
+            <section className="pc-module-shell finance-theme" aria-label="PixelCraft Finance">
+              <header className="pc-module-topbar">
+                <div className="pc-module-brand">
+                  <div className="pc-module-icon finance" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 3v18h18" />
+                      <path d="M7 15l4-4 3 3 6-7" />
+                      <path d="M16 7h4v4" />
+                    </svg>
+                  </div>
+                  <div>
+                    <div className="pc-module-title-row">
+                      <span className="pc-module-title-base">PixelCraft</span>
+                      <span className="pc-module-title-accent finance">Finance</span>
+                      <span className="pc-module-version">v1.0</span>
+                    </div>
+                    <div className="pc-module-subtitle">Ventas, gastos y balance del taller</div>
+                  </div>
+                </div>
+
+                <div className="pc-module-status-group">
+                  <span className="pc-module-pill">
+                    🧾 {ventas.length} {ventas.length === 1 ? 'venta' : 'ventas'} · {gastos.length} {gastos.length === 1 ? 'gasto' : 'gastos'}
+                  </span>
+                  <span className="pc-module-pill cloud">
+                    <span className="pc-module-pill-dot" />
+                    Sincronizado
+                  </span>
+                </div>
+              </header>
+
+              <div className="pc-module-body">
+                <ModuloVentas
+                  key={ventaInicial ? ventaInicial.nonce : 'ventas-default'}
+                  ventas={ventas}
+                  gastos={gastos}
+                  proyectos={proyectos}
+                  nombreEmisor={nombreEmisor}
+                  proyectoInicial={ventaInicial?.proyecto || null}
+                  onCerrarModalInicial={() => setVentaInicial(null)}
+                />
+              </div>
+            </section>
+          )}
+
+          {tabActiva === 'config' && (
+            <section className="pc-module-shell" aria-label="Configuración del Taller">
+              <header className="pc-module-topbar">
+                <div className="pc-module-brand">
+                  <div className="pc-module-icon costlab" aria-hidden="true">
+                    ⚙️
+                  </div>
+                  <div>
+                    <div className="pc-module-title-row">
+                      <span className="pc-module-title-base">PixelCraft</span>
+                      <span className="pc-module-title-accent costlab">Configuración</span>
+                    </div>
+                    <div className="pc-module-subtitle">Tarifa eléctrica, márgenes y perfiles de impresoras</div>
+                  </div>
+                </div>
+
                 <span className="pc-module-pill cloud">
                   <span className="pc-module-pill-dot" />
-                  Firebase Cloud · Sincronizado
+                  Firebase Cloud
                 </span>
-              </div>
-            </header>
+              </header>
 
-            <div className="pc-module-body">
-              <ModuloVentas
-                key={ventaInicial ? ventaInicial.nonce : 'ventas-default'}
-                ventas={ventas}
-                gastos={gastos}
-                proyectos={proyectos}
-                nombreEmisor={nombreEmisor}
-                proyectoInicial={ventaInicial?.proyecto || null}
-                onCerrarModalInicial={() => setVentaInicial(null)}
-              />
-            </div>
-          </section>
-        ) : null}
+              <div className="pc-module-body">
+                <AjustesGlobales
+                  config={config}
+                  setConfig={setConfig}
+                  guardarAjustesGlobales={guardarAjustesGlobales}
+                  impresoraInicial={configImpresoraFoco}
+                  onVolverACalculadora={() => navegarA('calculadora')}
+                />
+              </div>
+            </section>
+          )}
+        </div>
       </div>
 
       <ChatAsistenteIA
@@ -848,17 +1058,6 @@ function AdminPanel() {
         aiWebUrl={AI_ASSISTANT_URL}
         nombreEmisor={nombreEmisor}
       />
-
-      <footer className="footer-public py-4 mt-auto">
-        <div className="container text-center">
-          <div className="brand-text mb-3 d-inline-flex">
-            <span style={{ color: '#00d4ff', fontFamily: "'Press Start 2P', monospace", fontSize: '12pt' }}>
-              PIXELCRAFT 3D
-            </span>
-          </div>
-          <p className="text-muted small mb-3">San Salvador de Jujuy, Argentina - {new Date().getFullYear()}</p>
-        </div>
-      </footer>
     </div>
   );
 }

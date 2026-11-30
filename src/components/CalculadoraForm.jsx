@@ -1,5 +1,9 @@
-import React from 'react';
-import { PERFILES_IMPRESORAS } from '../utils/calculos';
+import React, { useMemo, useState } from 'react';
+import {
+  PERFILES_IMPRESORAS,
+  calcularPresupuestoFinal,
+  redondearPrecioCliente,
+} from '../utils/calculos';
 
 const OPCIONES_MEDIOS_PAGO = [
   { id: 'efectivo', label: 'Efectivo' },
@@ -7,19 +11,58 @@ const OPCIONES_MEDIOS_PAGO = [
   { id: 'tarjeta-mp', label: 'Tarjeta de crédito (MP)' },
 ];
 
+const PRESETS_MARGEN = [
+  { mult: '×2', pct: 100, ref: 'Alto volumen / descuento' },
+  { mult: '×2.5', pct: 150, ref: 'Estándar taller' },
+  { mult: '×3', pct: 200, ref: 'Mayorista' },
+  { mult: '×3.5', pct: 250, ref: 'Intermedio' },
+  { mult: '×4', pct: 300, ref: 'Minorista' },
+  { mult: '×5', pct: 400, ref: 'Llaveros / piezas chicas' },
+];
+
 function CalculadoraForm({
   form,
   setForm,
+  config,
   handleCalcular,
   editandoId,
   calculoFinalizado,
   iniciarNuevoCalculo,
   cancelarEdicion,
-  ultimoResultado
+  onAbrirConfigImpresora,
+  onAbrirAsistenteIA,
 }) {
-  const formatoMoneda = (val) => (val || 0).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
+  const [mostrarCliente, setMostrarCliente] = useState(Boolean(form.clienteNombre));
+  const [mostrarDescuento, setMostrarDescuento] = useState(Number(form.descuento) > 0);
+  const [mostrarReferencias, setMostrarReferencias] = useState(false);
 
-  const impresoraActual = PERFILES_IMPRESORAS[form.impresoraId || 'kobra-combo'];
+  const formatoARS = (val) =>
+    (val || 0).toLocaleString('es-AR', {
+      style: 'currency',
+      currency: 'ARS',
+      maximumFractionDigits: 0,
+    });
+
+  const formatoExacto = (val) =>
+    (val || 0).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
+
+  const impresoraId = form.impresoraId || 'kobra-combo';
+  const impresoraBase = PERFILES_IMPRESORAS[impresoraId] || PERFILES_IMPRESORAS['kobra-combo'];
+  const impConfig = config?.impresoras?.[impresoraId] || {};
+  const valorMaquinaActivo =
+    impConfig.valorMaquina !== undefined ? impConfig.valorMaquina : impresoraBase.valorMaquina;
+  const vidaUtilActiva =
+    impConfig.vidaUtilHoras !== undefined ? impConfig.vidaUtilHoras : impresoraBase.vidaUtilHoras;
+  const serviceActivo =
+    impConfig.costoService500h !== undefined
+      ? impConfig.costoService500h
+      : impresoraBase.costoService500h;
+  const costoHoraMaquina =
+    (vidaUtilActiva > 0 ? valorMaquinaActivo / vidaUtilActiva : 0) + serviceActivo / 500;
+  const wattsActivos =
+    (impresoraBase.consumos?.[form.material] || 110) +
+    (form.usaSecado && impresoraBase.tieneSecadoTermico ? impresoraBase.consumoSecador : 0);
+
   const mediosSeleccionados = Array.isArray(form.mediosPago) ? form.mediosPago : [];
 
   const toggleMedioPago = (label) => {
@@ -30,433 +73,693 @@ function CalculadoraForm({
     setForm({ ...form, mediosPago: actualizados });
   };
 
+  // Cálculo en tiempo real mientras el usuario escribe (sin necesidad de apretar "Calcular")
+  const resultadoVivo = useMemo(() => {
+    const tiempoDecimal =
+      (parseFloat(form.tiempoHoras) || 0) + (parseFloat(form.tiempoMinutos) || 0) / 60;
+    const margenEfectivo =
+      form.margenGanancia !== '' && form.margenGanancia !== undefined
+        ? form.margenGanancia
+        : config?.margen ?? 100;
+    const recargoExtrasEfectivo =
+      form.recargoExtrasPct !== '' && form.recargoExtrasPct !== undefined
+        ? form.recargoExtrasPct
+        : config?.recargoExtrasPct ?? 0;
+
+    return calcularPresupuestoFinal({
+      ...form,
+      tiempoTotal: tiempoDecimal,
+      costoKWh: config?.kwh ?? 425,
+      margenGanancia: margenEfectivo,
+      recargoExtrasPct: recargoExtrasEfectivo,
+      comisionCanalPct: config?.comisionCanalPct ?? 25,
+      valorMaquina: impConfig.valorMaquina,
+      vidaUtilHoras: impConfig.vidaUtilHoras,
+      costoService500h: impConfig.costoService500h,
+    });
+  }, [form, config, impConfig]);
+
+  const tieneDatosPieza =
+    Number(form.pesoTotal) > 0 ||
+    Number(form.tiempoHoras) > 0 ||
+    Number(form.tiempoMinutos) > 0 ||
+    Number(form.insumosExternos) > 0 ||
+    Number(form.manoObra) > 0;
+
+  const precioContado = tieneDatosPieza
+    ? redondearPrecioCliente(resultadoVivo.precioVenta)
+    : 0;
+  const precioML = tieneDatosPieza ? resultadoVivo.precioCanalMP || 0 : 0;
+
+  const margenNum = Number(
+    form.margenGanancia !== '' && form.margenGanancia !== undefined
+      ? form.margenGanancia
+      : config?.margen ?? 100
+  );
+  const recargoExtrasNum = Number(
+    form.recargoExtrasPct !== '' && form.recargoExtrasPct !== undefined
+      ? form.recargoExtrasPct
+      : config?.recargoExtrasPct ?? 0
+  );
+
   return (
-    <div className="d-flex flex-column gap-3">
-      <div 
-        className={`card shadow ${editandoId ? 'border-warning' : 'border-info'}`} 
-        style={{ backgroundColor: '#151921', borderWidth: '2px' }}
-      >
-        <div 
-          className="card-header text-white fw-bold d-flex align-items-center justify-content-between" 
-          style={{ backgroundColor: '#0b0e14', borderBottom: '1px solid #2a2f3a' }}
-        >
-          <div className="d-flex align-items-center gap-2">
-            <span>🖨️</span>
-            <span>{calculoFinalizado ? 'PROYECTO GUARDADO' : editandoId ? 'EDITANDO PROYECTO' : 'NUEVA COTIZACIÓN'}</span>
-          </div>
-          <span className="badge border border-info text-info" style={{ fontSize: '0.7rem' }}>
-            {impresoraActual?.nombre || 'Anycubic'}
+    <form onSubmit={handleCalcular} noValidate className="pc-calc-form">
+      {editandoId && (
+        <div className="pc-edit-banner mb-3">
+          <span>
+            ✏️ Estás editando: <strong>{form.nombreProyecto || 'Proyecto'}</strong>
           </span>
+          <button type="button" className="btn btn-sm pc-btn-ghost" onClick={cancelarEdicion}>
+            Cancelar edición
+          </button>
         </div>
+      )}
 
-        <div className="card-body p-3">
-          <form onSubmit={handleCalcular} noValidate>
+      {calculoFinalizado && (
+        <div className="pc-saved-banner mb-3">
+          <span>
+            ✅ Proyecto guardado en el historial: <strong>{form.nombreProyecto}</strong>
+          </span>
+          <button type="button" className="btn btn-sm pc-btn-primary" onClick={iniciarNuevoCalculo}>
+            + Nuevo cálculo
+          </button>
+        </div>
+      )}
 
-            {form.tipoProyecto === 'carteleria_led' && form.datosCarteleria && (
-              <div
-                className="mb-3 p-2 rounded small"
-                style={{
-                  backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                  border: '1px solid rgba(16, 185, 129, 0.5)',
-                  color: '#a7f3d0',
-                }}
-              >
-                <div className="fw-bold d-flex justify-content-between align-items-center mb-1">
-                  <span>💡 Proyecto vinculado a PixelCraft LED Studio</span>
-                  {form.datosCarteleria.structureCode && (
-                    <span className="badge bg-success">{form.datosCarteleria.structureCode}</span>
-                  )}
+      <div className="row g-3 align-items-start">
+        {/* ================= COLUMNA IZQUIERDA: INPUTS ESENCIALES ================= */}
+        <div className="col-lg-7 d-flex flex-column gap-3">
+          {/* Banner de vinculación con LED Studio */}
+          {form.tipoProyecto === 'carteleria_led' && form.datosCarteleria && (
+            <div className="pc-studio-link-card">
+              <div className="d-flex justify-content-between align-items-center mb-1">
+                <span className="fw-bold">💡 Vinculado a PixelCraft LED Studio</span>
+                {form.datosCarteleria.structureCode && (
+                  <span className="pc-chip green">{form.datosCarteleria.structureCode}</span>
+                )}
+              </div>
+              <div className="d-flex flex-wrap gap-3" style={{ fontSize: '0.78rem' }}>
+                <span>
+                  Acrílico: <strong>{(form.datosCarteleria.commercialAreaM2 || 0).toFixed(3)} m²</strong>
+                </span>
+                <span>
+                  LED: <strong>{(form.datosCarteleria.ledToPurchaseMeters || 0).toFixed(1)} m</strong>
+                </span>
+                <span>
+                  Fuente 12V:{' '}
+                  <strong>
+                    {form.datosCarteleria.recommendedPowerWatts || 0}W (
+                    {form.datosCarteleria.recommendedPowerAmps12V || 0}A)
+                  </strong>
+                </span>
+                <span>
+                  Cable: <strong>{form.datosCarteleria.recommendedCableMeters || 0} m</strong>
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* TARJETA 1: PROYECTO E IMPRESORA */}
+          <div className="pc-card">
+            <div className="pc-card-head">
+              <h6 className="pc-card-title">Proyecto e impresora</h6>
+              {onAbrirConfigImpresora && (
+                <button
+                  type="button"
+                  className="pc-link-btn"
+                  onClick={() => onAbrirConfigImpresora(impresoraId)}
+                  title="Editar tarifa de luz y parámetros de esta impresora en Configuración"
+                >
+                  ⚙️ Ajustar máquina
+                </button>
+              )}
+            </div>
+
+            <div className="pc-card-body d-flex flex-column gap-3">
+              <div>
+                <label className="pc-label">Nombre del proyecto</label>
+                <input
+                  type="text"
+                  className="form-control pc-input"
+                  placeholder="Ej: Cartel Pixel LED, Soporte auriculares, Llavero..."
+                  value={form.nombreProyecto}
+                  onChange={(e) => setForm({ ...form, nombreProyecto: e.target.value })}
+                  disabled={calculoFinalizado}
+                />
+              </div>
+
+              <div>
+                <label className="pc-label">Impresora</label>
+                <select
+                  className="form-select pc-input"
+                  value={impresoraId}
+                  onChange={(e) => {
+                    const nuevaId = e.target.value;
+                    const nuevaImp = PERFILES_IMPRESORAS[nuevaId];
+                    setForm({
+                      ...form,
+                      impresoraId: nuevaId,
+                      usaSecado: nuevaImp?.tieneSecadoTermico ? form.usaSecado : false,
+                    });
+                  }}
+                  disabled={calculoFinalizado}
+                >
+                  {Object.values(PERFILES_IMPRESORAS).map((imp) => (
+                    <option key={imp.id} value={imp.id}>
+                      {imp.nombre}
+                    </option>
+                  ))}
+                </select>
+                <div className="pc-hint">
+                  Perfil activo: {wattsActivos}W · ${Math.round(costoHoraMaquina).toLocaleString('es-AR')}/h máquina · Luz ${config?.kwh ?? 425}/kWh
                 </div>
-                <div className="d-flex flex-wrap gap-2" style={{ fontSize: '0.76rem' }}>
-                  <span>Acrílico: <strong>{(form.datosCarteleria.commercialAreaM2 || 0).toFixed(3)} m²</strong></span>
-                  <span>· LED: <strong>{(form.datosCarteleria.ledToPurchaseMeters || 0).toFixed(1)} m</strong></span>
-                  <span>· Fuente 12V: <strong>{form.datosCarteleria.recommendedPowerWatts || 0}W ({form.datosCarteleria.recommendedPowerAmps12V || 0}A)</strong></span>
-                  <span>· Cable: <strong>{form.datosCarteleria.recommendedCableMeters || 0} m</strong></span>
+              </div>
+
+              <div className="row g-3">
+                <div className="col-sm-6">
+                  <label className="pc-label">Material</label>
+                  <select
+                    className="form-select pc-input"
+                    value={form.material}
+                    onChange={(e) => setForm({ ...form, material: e.target.value })}
+                    disabled={calculoFinalizado}
+                  >
+                    <option value="PLA/PETG">
+                      PLA / PETG ({impresoraBase.consumos['PLA/PETG']}W)
+                    </option>
+                    <option value="ABS/ASA">
+                      ABS / ASA ({impresoraBase.consumos['ABS/ASA']}W)
+                    </option>
+                  </select>
+                </div>
+
+                <div className="col-sm-6">
+                  <label className="pc-label">Precio del filamento ($/kg)</label>
+                  <input
+                    type="number"
+                    className="form-control pc-input"
+                    placeholder="Ej: 19500"
+                    value={form.precioFilamento}
+                    onChange={(e) => setForm({ ...form, precioFilamento: e.target.value })}
+                    disabled={calculoFinalizado}
+                  />
+                </div>
+              </div>
+
+              {impresoraBase.tieneSecadoTermico && (
+                <div className="form-check form-switch m-0">
+                  <input
+                    className="form-check-input"
+                    type="checkbox"
+                    role="switch"
+                    id="chkSecadoMinimal"
+                    checked={Boolean(form.usaSecado)}
+                    onChange={(e) => setForm({ ...form, usaSecado: e.target.checked })}
+                    disabled={calculoFinalizado}
+                  />
+                  <label
+                    className="form-check-label small text-light"
+                    htmlFor="chkSecadoMinimal"
+                    style={{ cursor: 'pointer' }}
+                  >
+                    Secado térmico activo ACE Pro (+{impresoraBase.consumoSecador}W)
+                  </label>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* TARJETA 2: DATOS DE LA PIEZA */}
+          <div className="pc-card">
+            <div className="pc-card-head">
+              <h6 className="pc-card-title">Pieza y costos adicionales</h6>
+              <span className="pc-hint m-0">Datos del laminador</span>
+            </div>
+
+            <div className="pc-card-body d-flex flex-column gap-3">
+              <div className="row g-3">
+                <div className="col-4">
+                  <label className="pc-label">Gramos (g)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    className="form-control pc-input"
+                    placeholder="0"
+                    value={form.pesoTotal}
+                    onChange={(e) => setForm({ ...form, pesoTotal: e.target.value })}
+                    disabled={calculoFinalizado}
+                  />
+                </div>
+                <div className="col-4">
+                  <label className="pc-label">Horas</label>
+                  <input
+                    type="number"
+                    min="0"
+                    className="form-control pc-input"
+                    placeholder="0"
+                    value={form.tiempoHoras}
+                    onChange={(e) => setForm({ ...form, tiempoHoras: e.target.value })}
+                    disabled={calculoFinalizado}
+                  />
+                </div>
+                <div className="col-4">
+                  <label className="pc-label">Minutos</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="59"
+                    className="form-control pc-input"
+                    placeholder="0"
+                    value={form.tiempoMinutos}
+                    onChange={(e) => setForm({ ...form, tiempoMinutos: e.target.value })}
+                    disabled={calculoFinalizado}
+                  />
+                </div>
+              </div>
+
+              <div className="row g-3">
+                <div className="col-sm-6">
+                  <label className="pc-label">Insumos extras ($)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    className="form-control pc-input"
+                    placeholder="LEDs, fuente, imanes, acrílico..."
+                    value={form.insumosExternos}
+                    onChange={(e) => setForm({ ...form, insumosExternos: e.target.value })}
+                    disabled={calculoFinalizado}
+                  />
+                </div>
+                <div className="col-sm-6">
+                  <label className="pc-label">Mano de obra / armado ($)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    className="form-control pc-input"
+                    placeholder="Diseño, lijado, soldadura..."
+                    value={form.manoObra}
+                    onChange={(e) => setForm({ ...form, manoObra: e.target.value })}
+                    disabled={calculoFinalizado}
+                  />
+                </div>
+              </div>
+
+              {(Number(form.insumosExternos) > 0 || Boolean(form.detalleExtras)) && (
+                <div>
+                  <label className="pc-label">Detalle de extras (opcional)</label>
+                  <input
+                    type="text"
+                    className="form-control pc-input"
+                    placeholder="Ej: Tira LED 12V + fuente + acrílico"
+                    value={form.detalleExtras || ''}
+                    onChange={(e) => setForm({ ...form, detalleExtras: e.target.value })}
+                    disabled={calculoFinalizado}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* ACORDEONES OPCIONALES (CERRADOS POR DEFECTO PARA MINIMALISMO) */}
+          <div className="pc-card">
+            <button
+              type="button"
+              className="pc-accordion-trigger"
+              onClick={() => setMostrarCliente((v) => !v)}
+            >
+              <span>
+                👤 Cliente y medios de pago
+                {form.clienteNombre && (
+                  <span className="pc-chip cyan ms-2">{form.clienteNombre}</span>
+                )}
+              </span>
+              <span className="text-secondary">{mostrarCliente ? '▴' : '▾'}</span>
+            </button>
+
+            {mostrarCliente && (
+              <div className="pc-card-body pt-0 d-flex flex-column gap-3">
+                <div className="row g-2">
+                  <div className="col-sm-6">
+                    <label className="pc-label">Nombre del cliente / empresa</label>
+                    <input
+                      type="text"
+                      className="form-control pc-input"
+                      placeholder="Para el presupuesto PDF"
+                      value={form.clienteNombre || ''}
+                      onChange={(e) => setForm({ ...form, clienteNombre: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-sm-6">
+                    <label className="pc-label">Dirección</label>
+                    <input
+                      type="text"
+                      className="form-control pc-input"
+                      placeholder="Opcional"
+                      value={form.clienteDireccion || ''}
+                      onChange={(e) => setForm({ ...form, clienteDireccion: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="d-flex flex-wrap gap-3">
+                  {OPCIONES_MEDIOS_PAGO.map((opcion) => (
+                    <div className="form-check m-0" key={opcion.id}>
+                      <input
+                        className="form-check-input"
+                        type="checkbox"
+                        id={`pago-min-${opcion.id}`}
+                        checked={mediosSeleccionados.includes(opcion.label)}
+                        onChange={() => toggleMedioPago(opcion.label)}
+                        style={{ cursor: 'pointer' }}
+                      />
+                      <label
+                        className="form-check-label small text-light"
+                        htmlFor={`pago-min-${opcion.id}`}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        {opcion.label}
+                      </label>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
 
-            {/* 0. DATOS DEL CLIENTE Y MEDIOS DE PAGO (PRIMERO, ANTES DE IMPRESORA) */}
-            <div className="mb-3 p-2 rounded" style={{ backgroundColor: '#0b0e14', border: '1px solid #2a2f3a' }}>
-              <label className="small fw-bold text-info mb-2 d-block">
-                DATOS DEL CLIENTE Y MEDIOS DE PAGO
-              </label>
-              <div className="row g-2 mb-2">
-                <div className="col-md-6">
+            <div className="pc-divider" />
+
+            <button
+              type="button"
+              className="pc-accordion-trigger"
+              onClick={() => setMostrarDescuento((v) => !v)}
+            >
+              <span>
+                🏷️ Descuento comercial
+                {Number(form.descuento) > 0 && (
+                  <span className="pc-chip amber ms-2">-{form.descuento}%</span>
+                )}
+              </span>
+              <span className="text-secondary">{mostrarDescuento ? '▴' : '▾'}</span>
+            </button>
+
+            {mostrarDescuento && (
+              <div className="pc-card-body pt-0">
+                <div style={{ maxWidth: 220 }}>
+                  <label className="pc-label">Porcentaje de descuento (%)</label>
                   <input
-                    type="text"
-                    className="form-control form-control-sm bg-dark text-white border-secondary"
-                    placeholder="Nombre del Cliente / Empresa"
-                    value={form.clienteNombre || ''}
-                    onChange={(e) => setForm({ ...form, clienteNombre: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-6">
-                  <input
-                    type="text"
-                    className="form-control form-control-sm bg-dark text-white border-secondary"
-                    placeholder="Dirección del Cliente"
-                    value={form.clienteDireccion || ''}
-                    onChange={(e) => setForm({ ...form, clienteDireccion: e.target.value })}
+                    type="number"
+                    min="0"
+                    max="90"
+                    className="form-control pc-input"
+                    placeholder="0"
+                    value={form.descuento}
+                    onChange={(e) => setForm({ ...form, descuento: e.target.value })}
+                    disabled={calculoFinalizado}
                   />
                 </div>
               </div>
-              <div className="d-flex flex-wrap gap-3 pt-1">
-                {OPCIONES_MEDIOS_PAGO.map((opcion) => (
-                  <div className="form-check m-0" key={opcion.id}>
-                    <input
-                      className="form-check-input"
-                      type="checkbox"
-                      id={`pago-${opcion.id}`}
-                      checked={mediosSeleccionados.includes(opcion.label)}
-                      onChange={() => toggleMedioPago(opcion.label)}
-                      style={{ cursor: 'pointer' }}
-                    />
-                    <label
-                      className="form-check-label small text-white"
-                      htmlFor={`pago-${opcion.id}`}
-                      style={{ cursor: 'pointer' }}
-                    >
-                      {opcion.label}
-                    </label>
-                  </div>
-                ))}
-              </div>
-            </div>
+            )}
 
-            {/* 1. SELECCIÓN DE IMPRESORA */}
-            <div className="mb-3 p-2 rounded" style={{ backgroundColor: '#0b0e14', border: '1px solid #2a2f3a' }}>
-              <label className="small fw-bold text-info mb-1 d-flex justify-content-between">
-                <span>SELECCIONAR IMPRESORA</span>
-                <span className="text-muted" style={{ fontSize: '0.65rem' }}>{impresoraActual?.descripcion}</span>
-              </label>
-              <select
-                className="form-select bg-dark text-white border-secondary fw-bold"
-                value={form.impresoraId || 'kobra-combo'}
-                onChange={e => {
-                  const nuevaId = e.target.value;
-                  const nuevaImp = PERFILES_IMPRESORAS[nuevaId];
-                  setForm({
-                    ...form,
-                    impresoraId: nuevaId,
-                    usaSecado: nuevaImp.tieneSecadoTermico ? form.usaSecado : false
-                  });
-                }}
-                disabled={calculoFinalizado}
-              >
-                {Object.values(PERFILES_IMPRESORAS).map(imp => (
-                  <option key={imp.id} value={imp.id}>
-                    {imp.nombre} {imp.tieneSecadoTermico ? '(Secador Activo)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div className="pc-divider" />
 
-            {/* 2. NOMBRE DEL PROYECTO */}
-            <div className="mb-2">
-              <input 
-                type="text" 
-                className="form-control bg-dark text-white border-secondary" 
-                placeholder="Nombre del Proyecto (ej: Muñeco Caballeros del Zodíaco)" 
-                required 
-                value={form.nombreProyecto} 
-                onChange={e => setForm({ ...form, nombreProyecto: e.target.value })} 
-                disabled={calculoFinalizado} 
-              />
-            </div>
-
-            {/* 3. MATERIAL Y PRECIO FILAMENTO */}
-            <div className="row g-2 mb-2">
-              <div className="col-6">
-                <select 
-                  className="form-select bg-dark text-info border-secondary" 
-                  value={form.material} 
-                  onChange={e => setForm({ ...form, material: e.target.value })} 
+            <div className="pc-accordion-trigger">
+              <div className="form-check form-switch m-0 d-flex align-items-center gap-2">
+                <input
+                  className="form-check-input"
+                  type="checkbox"
+                  role="switch"
+                  id="switchCatalogoMinimal"
+                  checked={Boolean(form.publicarCatalogo)}
+                  onChange={(e) => setForm({ ...form, publicarCatalogo: e.target.checked })}
                   disabled={calculoFinalizado}
+                />
+                <label
+                  className="form-check-label text-light fw-semibold"
+                  htmlFor="switchCatalogoMinimal"
+                  style={{ cursor: 'pointer', fontSize: '0.84rem' }}
                 >
-                  <option value="PLA/PETG">PLA / PETG ({impresoraActual.consumos["PLA/PETG"]}W)</option>
-                  <option value="ABS/ASA">ABS / ASA ({impresoraActual.consumos["ABS/ASA"]}W)</option>
-                </select>
+                  🛒 Publicar en Catálogo Público
+                </label>
               </div>
-              <div className="col-6">
-                <input 
-                  type="number" 
-                  className="form-control bg-dark text-white border-secondary" 
-                  placeholder="$/Kg Filamento" 
-                  required 
-                  value={form.precioFilamento} 
-                  onChange={e => setForm({ ...form, precioFilamento: e.target.value })} 
-                  disabled={calculoFinalizado} 
+              {form.publicarCatalogo && <span className="pc-badge-live">Visible</span>}
+            </div>
+
+            {form.publicarCatalogo && (
+              <div className="pc-card-body pt-0 d-flex flex-column gap-2">
+                <input
+                  type="text"
+                  className="form-control pc-input"
+                  placeholder="URL de la foto del producto"
+                  value={form.imagenUrl}
+                  onChange={(e) => setForm({ ...form, imagenUrl: e.target.value })}
+                  disabled={calculoFinalizado}
+                />
+                <textarea
+                  className="form-control pc-input"
+                  placeholder="Descripción comercial para clientes..."
+                  rows="2"
+                  value={form.descripcion}
+                  onChange={(e) => setForm({ ...form, descripcion: e.target.value })}
+                  disabled={calculoFinalizado}
+                />
+                <input
+                  type="text"
+                  className="form-control pc-input"
+                  placeholder="Tiempo de entrega (ej: 48hs a 72hs)"
+                  value={form.tiempoEspera}
+                  onChange={(e) => setForm({ ...form, tiempoEspera: e.target.value })}
+                  disabled={calculoFinalizado}
                 />
               </div>
-            </div>
-
-            {/* 4. PESO Y TIEMPO */}
-            <div className="row g-2 mb-2">
-              <div className="col-4">
-                <input 
-                  type="number" 
-                  step="0.01" 
-                  className="form-control bg-dark text-white border-secondary" 
-                  placeholder="Gramos" 
-                  required 
-                  value={form.pesoTotal} 
-                  onChange={e => setForm({ ...form, pesoTotal: e.target.value })} 
-                  disabled={calculoFinalizado} 
-                />
-              </div>
-              <div className="col-4">
-                <input 
-                  type="number" 
-                  className="form-control bg-dark text-white border-secondary" 
-                  placeholder="Horas" 
-                  required 
-                  value={form.tiempoHoras} 
-                  onChange={e => setForm({ ...form, tiempoHoras: e.target.value })} 
-                  disabled={calculoFinalizado} 
-                />
-              </div>
-              <div className="col-4">
-                <input 
-                  type="number" 
-                  className="form-control bg-dark text-white border-secondary" 
-                  placeholder="Minutos" 
-                  value={form.tiempoMinutos} 
-                  onChange={e => setForm({ ...form, tiempoMinutos: e.target.value })} 
-                  disabled={calculoFinalizado} 
-                />
-              </div>
-            </div>
-
-            {/* 5. SECADO Y MARGEN DE GANANCIA LIBRE */}
-            <div className="row g-2 mb-2 align-items-center">
-              <div className="col-6">
-                <div className="form-check">
-                  <input 
-                    className="form-check-input" 
-                    type="checkbox" 
-                    id="chkSecado" 
-                    checked={form.usaSecado && impresoraActual.tieneSecadoTermico} 
-                    onChange={e => setForm({ ...form, usaSecado: e.target.checked })} 
-                    disabled={calculoFinalizado || !impresoraActual.tieneSecadoTermico} 
-                  />
-                  <label 
-                    className={`form-check-label small ${impresoraActual.tieneSecadoTermico ? 'text-white' : 'text-muted'}`} 
-                    htmlFor="chkSecado"
-                  >
-                    {impresoraActual.tieneSecadoTermico ? 'Secado Térmico (+65W ACE)' : 'Secado térmico no disp.'}
-                  </label>
-                </div>
-              </div>
-              <div className="col-6">
-                <div className="input-group input-group-sm">
-                  <span className="input-group-text bg-dark text-info border-secondary fw-bold">Margen %</span>
-                  <input 
-                    type="number" 
-                    className="form-control bg-dark text-info border-secondary fw-bold" 
-                    placeholder="100, 200..." 
-                    value={form.margenGanancia} 
-                    onChange={e => setForm({ ...form, margenGanancia: e.target.value })} 
-                    disabled={calculoFinalizado} 
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* 6. INSUMOS EXTRAS Y MANO DE OBRA */}
-            <div className="row g-2 mb-2">
-              <div className="col-6">
-                <div className="input-group input-group-sm">
-                  <span className="input-group-text bg-dark text-warning border-secondary fw-bold">Extras $</span>
-                  <input 
-                    type="number" 
-                    className="form-control bg-dark text-white border-secondary" 
-                    placeholder="LED, tornillos..."
-                    value={form.insumosExternos} 
-                    onChange={e => setForm({ ...form, insumosExternos: e.target.value })} 
-                    disabled={calculoFinalizado} 
-                  />
-                </div>
-              </div>
-              <div className="col-6">
-                <div className="input-group input-group-sm">
-                  <span className="input-group-text bg-dark text-white border-secondary">M. Obra $</span>
-                  <input 
-                    type="number" 
-                    className="form-control bg-dark text-white border-secondary" 
-                    value={form.manoObra} 
-                    onChange={e => setForm({ ...form, manoObra: e.target.value })} 
-                    disabled={calculoFinalizado} 
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* NOTA DE EXTRAS */}
-            <div className="mb-2">
-              <input 
-                type="text" 
-                className="form-control form-control-sm bg-dark text-white border-secondary" 
-                placeholder="Detalle de extras (ej: Tiras LED 12V + fuente + pegamento)" 
-                value={form.detalleExtras || ""} 
-                onChange={e => setForm({ ...form, detalleExtras: e.target.value })} 
-                disabled={calculoFinalizado} 
-              />
-            </div>
-
-            {/* DESCUENTO */}
-            <div className="mb-3">
-              <div className="input-group input-group-sm">
-                <span className="input-group-text bg-dark text-danger border-secondary">Desc. %</span>
-                <input 
-                  type="number" 
-                  className="form-control bg-dark text-white border-secondary" 
-                  placeholder="0%" 
-                  value={form.descuento} 
-                  onChange={e => setForm({ ...form, descuento: e.target.value })} 
-                  disabled={calculoFinalizado} 
-                />
-              </div>
-            </div>
-
-            {/* PUBLICAR EN CATÁLOGO */}
-            <div className="card mb-3" style={{ backgroundColor: '#0b0e14', border: '1px solid #00d4ff' }}>
-              <div className="card-header py-1 fw-bold" style={{ borderBottom: form.publicarCatalogo ? '1px solid #00d4ff' : 'none' }}>
-                <div className="form-check form-switch m-0 d-flex align-items-center gap-2">
-                  <input 
-                    className="form-check-input" 
-                    type="checkbox" 
-                    role="switch" 
-                    id="switchCatalogo" 
-                    checked={form.publicarCatalogo} 
-                    onChange={e => setForm({ ...form, publicarCatalogo: e.target.checked })} 
-                    disabled={calculoFinalizado} 
-                  />
-                  <label className="form-check-label small mt-1 text-white" htmlFor="switchCatalogo">
-                    <span style={{ color: '#00d4ff' }}>🟢</span> PUBLICAR EN CATÁLOGO E-COMMERCE
-                  </label>
-                </div>
-              </div>
-              {form.publicarCatalogo && (
-                <div className="card-body p-2">
-                  <div className="mb-2">
-                    <input 
-                      type="text" 
-                      className="form-control form-control-sm bg-dark text-white border-secondary" 
-                      placeholder="URL de la foto del producto" 
-                      value={form.imagenUrl} 
-                      onChange={e => setForm({ ...form, imagenUrl: e.target.value })} 
-                      disabled={calculoFinalizado} 
-                    />
-                  </div>
-                  <div className="mb-2">
-                    <textarea 
-                      className="form-control form-control-sm bg-dark text-white border-secondary" 
-                      placeholder="Descripción comercial para los clientes..." 
-                      rows="2" 
-                      value={form.descripcion} 
-                      onChange={e => setForm({ ...form, descripcion: e.target.value })} 
-                      disabled={calculoFinalizado}
-                    />
-                  </div>
-                  <div>
-                    <input 
-                      type="text" 
-                      className="form-control form-control-sm bg-dark text-white border-secondary" 
-                      placeholder="Tiempo de espera (ej: 48hs a 72hs)" 
-                      value={form.tiempoEspera} 
-                      onChange={e => setForm({ ...form, tiempoEspera: e.target.value })} 
-                      disabled={calculoFinalizado} 
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* BOTONES DE ACCIÓN */}
-            <div className="d-flex gap-2">
-              {calculoFinalizado ? (
-                <button 
-                  type="button" 
-                  className="btn w-100 fw-bold" 
-                  style={{ backgroundColor: '#00d4ff', color: '#0b0e14' }} 
-                  onClick={iniciarNuevoCalculo}
-                >
-                  NUEVO CÁLCULO
-                </button>
-              ) : (
-                <>
-                  <button 
-                    type="submit" 
-                    className="btn w-100 fw-bold border-info text-info" 
-                    style={{ backgroundColor: 'transparent' }}
-                  >
-                    {editandoId ? 'ACTUALIZAR PROYECTO' : 'CALCULAR Y GUARDAR'}
-                  </button>
-                  {editandoId && (
-                    <button type="button" className="btn btn-secondary" onClick={cancelarEdicion}>
-                      Cancelar
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          </form>
-        </div>
-      </div>
-
-      {/* RESULTADO Y DESGLOSE FINANCIERO */}
-      {ultimoResultado && (
-        <div className="card border-info shadow" style={{ backgroundColor: '#151921' }}>
-          <div className="card-header bg-dark text-info fw-bold small d-flex justify-content-between align-items-center">
-            <span>RESUMEN FINANCIERO: {ultimoResultado.nombre}</span>
-            <span className="badge bg-secondary">{ultimoResultado.impresoraNombre || '3D'}</span>
+            )}
           </div>
-          <div className="card-body p-3">
-            <div className="d-flex justify-content-between align-items-center mb-3">
-              <span className="text-muted small">PRECIO FINAL SUGERIDO:</span>
-              <span className="h3 fw-bold mb-0 font-mono" style={{ color: '#00ff88', letterSpacing: '0.5px' }}>
-                {formatoMoneda(ultimoResultado.precioVenta)}
+        </div>
+
+        {/* ================= COLUMNA DERECHA: MARGEN Y RESULTADOS EN VIVO ================= */}
+        <div className="col-lg-5 d-flex flex-column gap-3 pc-sticky-col">
+          {/* TARJETA MARGEN DE GANANCIA (ESTILO EREXIT) */}
+          <div className="pc-card">
+            <div className="pc-card-head">
+              <h6 className="pc-card-title">Margen de ganancia</h6>
+              <button
+                type="button"
+                className="pc-link-btn"
+                onClick={() => setMostrarReferencias((v) => !v)}
+              >
+                {mostrarReferencias ? 'Ocultar guía ▴' : 'Guía referencias ▾'}
+              </button>
+            </div>
+
+            <div className="pc-card-body d-flex flex-column gap-3">
+              <div className="pc-mult-grid">
+                {PRESETS_MARGEN.map((p) => {
+                  const activo = margenNum === p.pct;
+                  return (
+                    <button
+                      key={p.pct}
+                      type="button"
+                      disabled={calculoFinalizado}
+                      className={`pc-mult-btn ${activo ? 'active' : ''}`}
+                      onClick={() => setForm({ ...form, margenGanancia: p.pct })}
+                      title={`${p.mult} (${p.pct}% margen) — ${p.ref}`}
+                    >
+                      <span className="pc-mult-main">{p.mult}</span>
+                      <span className="pc-mult-sub">{p.pct}%</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="row g-2 align-items-end">
+                <div className="col-6">
+                  <label className="pc-label">Margen personalizado (%)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    className="form-control pc-input"
+                    value={form.margenGanancia}
+                    onChange={(e) => setForm({ ...form, margenGanancia: e.target.value })}
+                    disabled={calculoFinalizado}
+                  />
+                </div>
+                <div className="col-6">
+                  <label className="pc-label">Recargo en extras</label>
+                  <div className="pc-pill-row compact">
+                    {[0, 20, 30].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        disabled={calculoFinalizado}
+                        className={`pc-pill-btn ${recargoExtrasNum === pct ? 'active-amber' : ''}`}
+                        onClick={() => setForm({ ...form, recargoExtrasPct: pct })}
+                        title={
+                          pct === 0
+                            ? 'Insumos externos al costo puro'
+                            : `Suma +${pct}% a los insumos extras por gestión/flete`
+                        }
+                      >
+                        {pct === 0 ? '0%' : `+${pct}%`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {mostrarReferencias && (
+                <div className="pc-ref-box">
+                  {PRESETS_MARGEN.map((p) => (
+                    <div key={p.pct} className="pc-ref-row">
+                      <span>
+                        <strong>{p.mult}</strong> ({p.pct}%)
+                      </span>
+                      <span>{p.ref}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* TARJETA RESULTADOS EN VIVO + PRECIO POR CANAL */}
+          <div className="pc-card pc-results-card">
+            <div className="pc-card-head">
+              <h6 className="pc-card-title">Resultados en vivo</h6>
+              <span className="pc-badge-subtle">
+                {tieneDatosPieza ? 'Actualizado' : 'Ingresá datos'}
               </span>
             </div>
 
-            <div className="row g-2 text-start small font-mono">
-              <div className="col-6">
-                <span className="text-muted">🧵 Material (+10%):</span>
-                <span className="float-end text-white">{formatoMoneda(ultimoResultado.detalle?.material)}</span>
+            <div className="pc-card-body d-flex flex-column gap-2">
+              <div className="pc-res-row">
+                <span>Material (+10% desperdicio)</span>
+                <span className="font-mono">{formatoExacto(resultadoVivo.detalle?.material)}</span>
               </div>
-              <div className="col-6">
-                <span className="text-muted">⚡ Luz (EJESA):</span>
-                <span className="float-end text-white">{formatoMoneda(ultimoResultado.detalle?.luz)}</span>
+              <div className="pc-res-row">
+                <span>Luz (EJESA · {(resultadoVivo.detalle?.kwhConsumidos || 0).toFixed(2)} kWh)</span>
+                <span className="font-mono">{formatoExacto(resultadoVivo.detalle?.luz)}</span>
               </div>
-              <div className="col-6">
-                <span className="text-muted">🔧 Máquina & Service 500h:</span>
-                <span className="float-end text-white">{formatoMoneda(ultimoResultado.detalle?.desgasteYService || ultimoResultado.detalle?.desgaste)}</span>
-              </div>
-              <div className="col-6">
-                <span className="text-muted">💡 Extras (LEDs, etc.):</span>
-                <span className="float-end text-warning">{formatoMoneda(ultimoResultado.detalle?.extras)}</span>
-              </div>
-              <div className="col-6">
-                <span className="text-muted">🛠️ Mano de Obra (neta):</span>
-                <span className="float-end text-white">{formatoMoneda(ultimoResultado.detalle?.manoObra)}</span>
-              </div>
-              <div className="col-12"><hr className="my-1 border-secondary" /></div>
-              <div className="col-6">
-                <span className="fw-bold text-muted">Costo Real Producción:</span>
-                <span className="float-end fw-bold text-white">{formatoMoneda(ultimoResultado.costoProduccion)}</span>
-              </div>
-              <div className="col-6">
-                <span className="fw-bold text-info">Margen Aplicado ({ultimoResultado.margenUsado}%):</span>
-                <span className="float-end fw-bold text-info">
-                  {formatoMoneda((ultimoResultado.precioOriginal || ultimoResultado.precioVenta) - ultimoResultado.costoProduccion)}
+              <div className="pc-res-row">
+                <span>Máquina y service 500 h</span>
+                <span className="font-mono">
+                  {formatoExacto(resultadoVivo.detalle?.desgasteYService)}
                 </span>
+              </div>
+              {Number(form.insumosExternos) > 0 && (
+                <div className="pc-res-row">
+                  <span>
+                    Insumos extras{recargoExtrasNum > 0 ? ` (+${recargoExtrasNum}%)` : ' (al costo)'}
+                  </span>
+                  <span className="font-mono text-warning">
+                    {formatoExacto(resultadoVivo.detalle?.extrasConRecargo)}
+                  </span>
+                </div>
+              )}
+              {Number(form.manoObra) > 0 && (
+                <div className="pc-res-row">
+                  <span>Mano de obra (neta)</span>
+                  <span className="font-mono">{formatoExacto(resultadoVivo.detalle?.manoObra)}</span>
+                </div>
+              )}
+
+              <div className="pc-divider my-1" />
+
+              <div className="pc-res-row fw-semibold text-white">
+                <span>Costo real de producción</span>
+                <span className="font-mono">{formatoExacto(resultadoVivo.costoProduccion)}</span>
+              </div>
+              <div className="pc-res-row text-info fw-semibold">
+                <span>Ganancia neta ({resultadoVivo.margenUsado}%)</span>
+                <span className="font-mono">
+                  {formatoExacto(resultadoVivo.gananciaNeta)}
+                </span>
+              </div>
+              {resultadoVivo.montoDescuento > 0 && (
+                <div className="pc-res-row text-warning">
+                  <span>Descuento aplicado (-{form.descuento}%)</span>
+                  <span className="font-mono">-{formatoExacto(resultadoVivo.montoDescuento)}</span>
+                </div>
+              )}
+
+              {/* PRECIO POR CANAL */}
+              <div className="d-flex flex-column gap-2 mt-2">
+                <div className="pc-price-box primary">
+                  <div className="d-flex justify-content-between align-items-center">
+                    <span className="pc-price-label">CONTADO / TRANSFERENCIA</span>
+                    <span className="pc-price-tag">Redondeado $100</span>
+                  </div>
+                  <div className="pc-price-value font-mono">{formatoARS(precioContado)}</div>
+                  {tieneDatosPieza && (
+                    <div className="pc-price-exact font-mono">
+                      Exacto interno: {formatoExacto(resultadoVivo.precioVenta)}
+                    </div>
+                  )}
+                </div>
+
+                <div className="pc-price-box amber">
+                  <div className="d-flex justify-content-between align-items-center">
+                    <span className="pc-price-label">
+                      MERCADOLIBRE / TARJETA MP (+{resultadoVivo.comisionCanalPct}%)
+                    </span>
+                  </div>
+                  <div className="pc-price-value font-mono">{formatoARS(precioML)}</div>
+                </div>
+              </div>
+
+              {/* ACCIONES */}
+              <div className="d-flex flex-column gap-2 mt-2">
+                {calculoFinalizado ? (
+                  <button
+                    type="button"
+                    className="btn pc-btn-primary w-100"
+                    onClick={iniciarNuevoCalculo}
+                  >
+                    + Nuevo cálculo
+                  </button>
+                ) : (
+                  <button type="submit" className="btn pc-btn-primary w-100">
+                    {editandoId ? '✅ Actualizar proyecto' : '💾 Guardar proyecto'}
+                  </button>
+                )}
+
+                <div className="d-flex gap-2">
+                  {onAbrirAsistenteIA && (
+                    <button
+                      type="button"
+                      className="btn pc-btn-ghost flex-grow-1"
+                      onClick={onAbrirAsistenteIA}
+                    >
+                      🤖 Presupuesto PDF (IA)
+                    </button>
+                  )}
+                  {!calculoFinalizado && (
+                    <button
+                      type="button"
+                      className="btn pc-btn-ghost"
+                      onClick={editandoId ? cancelarEdicion : iniciarNuevoCalculo}
+                      title="Limpiar campos"
+                    >
+                      Limpiar
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
         </div>
-      )}
-    </div>
+      </div>
+
+      {/* BARRA FIJA INFERIOR EN CELULARES (< 992px) */}
+      <div className="pc-mobile-sticky-bar d-lg-none">
+        <div>
+          <div className="pc-mobile-bar-label">Contado / Transf.</div>
+          <div className="pc-mobile-bar-val cyan font-mono">{formatoARS(precioContado)}</div>
+        </div>
+        <div className="text-end">
+          <div className="pc-mobile-bar-label">ML / Tarjeta (+{resultadoVivo.comisionCanalPct}%)</div>
+          <div className="pc-mobile-bar-val amber font-mono">{formatoARS(precioML)}</div>
+        </div>
+      </div>
+    </form>
   );
 }
 

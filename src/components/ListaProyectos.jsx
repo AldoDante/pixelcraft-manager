@@ -1,143 +1,179 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import { redondearPrecioCliente } from '../utils/calculos';
 
-function ListaProyectos({ proyectos, eliminarProyecto, limpiarTodo, cargarParaEditar, irAVentas }) {
-  
-  const formatoMoneda = (valor) => (valor || 0).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
+function ListaProyectos({
+  proyectos,
+  eliminarProyecto,
+  limpiarTodo,
+  cargarParaEditar,
+  irAVentas,
+}) {
+  const [busqueda, setBusqueda] = useState('');
+
+  const formatoMoneda = (valor) =>
+    (valor || 0).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
+
+  const filtrados = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    if (!q) return proyectos;
+    return proyectos.filter(
+      (p) =>
+        (p.nombre || '').toLowerCase().includes(q) ||
+        (p.clienteNombre || '').toLowerCase().includes(q) ||
+        (p.material || '').toLowerCase().includes(q) ||
+        (p.impresoraNombre || '').toLowerCase().includes(q)
+    );
+  }, [proyectos, busqueda]);
 
   return (
-    <div className="card shadow-sm h-100" style={{ backgroundColor: '#151921', borderColor: '#2a2f3a' }}>
-      <div className="card-header d-flex justify-content-between align-items-center" style={{ backgroundColor: '#0b0e14', borderBottom: '1px solid #00d4ff' }}>
-        <span className="fw-bold" style={{ color: '#00d4ff', fontSize: '0.8rem', letterSpacing: '0.5px' }}>
-          HISTORIAL ({proyectos.length})
-        </span>
-        {proyectos.length > 0 && (
-          <button onClick={limpiarTodo} className="btn btn-sm py-0 fw-bold border-0" style={{ backgroundColor: '#ff4444', color: 'white', fontSize: '0.7rem' }}>
-            Borrar Todo
-          </button>
-        )}
+    <div className="pc-history-wrap">
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div style={{ flex: '1 1 260px', maxWidth: 420 }}>
+          <input
+            type="text"
+            className="form-control pc-input"
+            placeholder="🔍 Buscar por proyecto, cliente, impresora o material..."
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+          />
+        </div>
+
+        <div className="d-flex align-items-center gap-2">
+          <span className="pc-hint m-0">
+            Mostrando <strong>{filtrados.length}</strong> de {proyectos.length}
+          </span>
+          {proyectos.length > 0 && (
+            <button
+              type="button"
+              onClick={limpiarTodo}
+              className="btn btn-sm pc-btn-danger-ghost"
+            >
+              Borrar todo
+            </button>
+          )}
+        </div>
       </div>
-      
-      <div className="card-body p-2" style={{ maxHeight: '70vh', overflowY: 'auto', backgroundColor: '#0b0e14' }}>
-        {proyectos.length === 0 ? (
-          <p className="text-center text-muted small mt-3">Sin proyectos guardados.</p>
-        ) : (
-          proyectos.map((p, index) => {
-            const horasSeguras = p.tiempoTotal || p.horas || 0;
+
+      {filtrados.length === 0 ? (
+        <div className="pc-card text-center py-5">
+          <p className="text-secondary mb-0">
+            {proyectos.length === 0
+              ? 'Todavía no guardaste proyectos en el historial.'
+              : `No hay proyectos que coincidan con «${busqueda}».`}
+          </p>
+        </div>
+      ) : (
+        <div className="row g-3">
+          {filtrados.map((p, index) => {
+            const horasSeguras = Number(p.tiempoTotal || p.horas || 0);
             const pesoSeguro = p.pesoTotal || p.peso || 0;
+            const precioCliente = redondearPrecioCliente(p.precioVenta);
 
             return (
-              <div 
-                key={p.firestoreId || index} 
-                className="card mb-2 position-relative"
-                style={{ 
-                  backgroundColor: '#151921',
-                  border: '1px solid #2a2f3a',
-                  borderLeft: '5px solid #00d4ff',
-                  cursor: 'pointer',
-                  transition: 'border-color 0.2s'
-                }}
-                onClick={() => cargarParaEditar(p)}
-                onMouseEnter={(e) => e.currentTarget.style.borderColor = '#00d4ff'}
-                onMouseLeave={(e) => e.currentTarget.style.borderColor = '#2a2f3a'}
-              >
-                <div className="card-body p-2">
-                  <div className="d-flex justify-content-between align-items-center">
-                    
-                    {/* INFO IZQUIERDA (Nombre, detalles y COSTO reubicado) */}
-                    <div style={{ flex: 1, paddingRight: '10px', overflow: 'hidden' }}>
-                      <h6 className="card-title mb-1 fw-bold text-white text-truncate" style={{ fontSize: '0.92rem', letterSpacing: '0.2px' }}>
-                        {p.nombre || "Sin Nombre"}
+              <div className="col-xl-4 col-md-6" key={p.firestoreId || index}>
+                <div
+                  className="pc-history-card h-100"
+                  onClick={() => cargarParaEditar(p)}
+                  role="button"
+                  tabIndex={0}
+                >
+                  <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
+                    <div style={{ minWidth: 0 }}>
+                      <h6 className="mb-1 fw-bold text-white text-truncate" title={p.nombre}>
+                        {p.nombre || 'Sin nombre'}
                       </h6>
-                      <div className="text-muted small d-flex align-items-center gap-1 flex-wrap">
-                        {p.impresoraNombre && (
-                          <span className="badge bg-dark text-warning border border-secondary" style={{ fontSize: '0.68rem' }}>
-                            {p.impresoraNombre.includes('Bambu') ? 'Bambu A1' : p.impresoraNombre.includes('Snap') ? 'Snapmaker' : 'Kobra'}
-                          </span>
-                        )}
-                        <span className="badge border" style={{ backgroundColor: 'transparent', color: '#00d4ff', borderColor: '#00d4ff' }}>{p.material}</span>
-                        <span>{pesoSeguro}g</span> 
-                        <span>•</span> 
-                        <span>{Number(horasSeguras).toFixed(1)}h</span>
-                        <span className="fw-bold font-mono" style={{ color: '#aaa', fontSize: '0.8rem' }}>
-                          • Costo: {formatoMoneda(p.costoProduccion)}
-                        </span>
+                      {p.clienteNombre && (
+                        <div className="pc-hint mt-0 text-truncate">
+                          Cliente: <strong className="text-light">{p.clienteNombre}</strong>
+                        </div>
+                      )}
+                    </div>
+                    {p.publicarCatalogo && (
+                      <span className="pc-badge-live" title="Publicado en Catálogo Público">
+                        En catálogo
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="d-flex flex-wrap gap-1 mb-3">
+                    {p.impresoraNombre && (
+                      <span className="pc-chip">
+                        {p.impresoraNombre.includes('Bambu')
+                          ? 'Bambu A1'
+                          : p.impresoraNombre.includes('Snap')
+                          ? 'Snapmaker U1'
+                          : 'Kobra Combo'}
+                      </span>
+                    )}
+                    <span className="pc-chip cyan">{p.material || 'PLA/PETG'}</span>
+                    <span className="pc-chip">{pesoSeguro} g</span>
+                    <span className="pc-chip">{horasSeguras.toFixed(1)} h</span>
+                    {p.tipoProyecto === 'carteleria_led' && (
+                      <span className="pc-chip green">LED Studio</span>
+                    )}
+                  </div>
+
+                  <div className="mt-auto pt-2 d-flex justify-content-between align-items-end border-top border-secondary border-opacity-25">
+                    <div>
+                      <div className="pc-hint mt-0">Costo real</div>
+                      <div className="font-mono small text-secondary fw-semibold">
+                        {formatoMoneda(p.costoProduccion)}
                       </div>
                     </div>
 
-                    {/* PRECIOS DERECHA (DESGLOSE MATEMÁTICO LIMPIO) */}
-                    <div className="d-flex flex-column align-items-end justify-content-center font-mono" style={{ marginRight: irAVentas ? '64px' : '34px', minWidth: '105px' }}> 
-                      
-                      {p.montoDescuento > 0 ? (
-                        /* --- VISTA CON DESCUENTO --- */
-                        <div className="text-end w-100 mt-1">
-                          {/* Operación Matemática (Sin el costo) */}
-                          <div className="text-light" style={{ fontSize: '0.82rem', opacity: 0.9 }}>
-                            {formatoMoneda(p.precioOriginal)}
-                          </div>
-                          <div className="text-warning fw-bold" style={{ fontSize: '0.82rem' }}>
-                            - {formatoMoneda(p.montoDescuento)} <span style={{ fontSize: '0.7rem', opacity: 0.8 }}>({p.descuento}%)</span>
-                          </div>
-                          
-                          {/* Línea divisoria */}
-                          <hr className="my-1" style={{ borderColor: '#2a2f3a', borderTopWidth: '2px' }} />
-                          
-                          {/* Total Final */}
-                          <div className="fw-bold" style={{ fontSize: '1.05rem', color: '#00d4ff', lineHeight: '1.2' }}>
-                            {formatoMoneda(p.precioVenta)}
-                          </div>
-                        </div>
-                      ) : (
-                        /* --- VISTA NORMAL (Sin descuento) --- */
-                        <div className="d-flex justify-content-end w-100">
-                          <span className="fw-bold" style={{ fontSize: '1.05rem', color: '#00d4ff' }}>
-                            {formatoMoneda(p.precioVenta)}
-                          </span>
+                    <div className="text-end">
+                      {p.montoDescuento > 0 && (
+                        <div className="font-mono text-warning" style={{ fontSize: '0.72rem' }}>
+                          -{p.descuento}% ({formatoMoneda(p.precioOriginal)})
                         </div>
                       )}
-
+                      <div className="font-mono fw-bold" style={{ fontSize: '1.1rem', color: '#00d4ff' }}>
+                        {formatoMoneda(precioCliente || p.precioVenta)}
+                      </div>
                     </div>
                   </div>
-                  
-                  {/* BOTÓN REGISTRAR VENTA */}
-                  {irAVentas && (
-                    <button 
-                      onClick={(e) => { 
-                        e.stopPropagation(); 
-                        irAVentas(p); 
-                      }}
-                      className="btn btn-link position-absolute top-50 translate-middle-y p-2"
-                      title="Registrar venta de este proyecto"
-                      style={{ right: '28px', color: '#00ff88', opacity: 0.8, zIndex: 10, textDecoration: 'none', fontSize: '0.9rem' }} 
-                      onMouseEnter={(e) => e.currentTarget.style.opacity = 1}
-                      onMouseLeave={(e) => e.currentTarget.style.opacity = 0.8}
-                    >
-                      💰
-                    </button>
-                  )}
 
-                  {/* BOTÓN DE BORRAR */}
-                  <button 
-                    onClick={(e) => { 
-                      e.stopPropagation(); 
-                      eliminarProyecto(p.firestoreId); 
-                    }}
-                    className="btn btn-link position-absolute top-50 end-0 translate-middle-y p-2"
-                    title="Eliminar"
-                    style={{ color: '#ff4444', opacity: 0.7, zIndex: 10 }} 
-                    onMouseEnter={(e) => e.currentTarget.style.opacity = 1}
-                    onMouseLeave={(e) => e.currentTarget.style.opacity = 0.7}
-                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-                      <path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/>
-                      <path fillRule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/>
-                    </svg>
-                  </button>
+                  <div className="d-flex gap-2 mt-3">
+                    <button
+                      type="button"
+                      className="btn btn-sm pc-btn-ghost flex-grow-1"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        cargarParaEditar(p);
+                      }}
+                    >
+                      ✏️ Editar
+                    </button>
+                    {irAVentas && (
+                      <button
+                        type="button"
+                        className="btn btn-sm pc-btn-success-ghost flex-grow-1"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          irAVentas(p);
+                        }}
+                      >
+                        💰 Vender
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm pc-btn-danger-ghost"
+                      title="Eliminar proyecto"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        eliminarProyecto(p.firestoreId);
+                      }}
+                    >
+                      🗑️
+                    </button>
+                  </div>
                 </div>
               </div>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -49,7 +49,9 @@ export const PERFILES_IMPRESORAS = {
 
 export const VALORES_DEFECTO = {
   costoKWh: 425,       // Calculado con boleta real de EJESA (Jujuy)
-  margenGanancia: 100   // 100% sugerido (libre)
+  margenGanancia: 100, // 100% sugerido (libre)
+  recargoExtrasPct: 0, // 0% por defecto (opcional +20% / +30% sobre insumos externos)
+  comisionCanalPct: 25 // Recargo estimado para canal MercadoLibre / Tarjeta MP
 };
 
 // Redondea el precio final para el cliente hacia arriba al múltiplo de $100 (ej: 5177 -> 5200)
@@ -67,7 +69,7 @@ export const calcularPresupuestoFinal = (datos) => {
   const tImp = parseFloat(datos.tiempoTotal) || 0;
 
   // 1. Energía Eléctrica Real
-  const arranqueWh = 600 * 0.083; // Pico de calentamiento inicial (~5 min)
+  const arranqueWh = tImp > 0 ? 600 * 0.083 : 0; // Pico de calentamiento inicial (~5 min) solo si hay impresión
   const energiaKWh = (arranqueWh + (pMaterial + pSecador) * tImp) / 1000;
   const tarifaKWh = parseFloat(datos.costoKWh) || VALORES_DEFECTO.costoKWh;
   const costoEnergia = energiaKWh * tarifaKWh;
@@ -90,25 +92,31 @@ export const calcularPresupuestoFinal = (datos) => {
     ? parseFloat(datos.costoService500h) 
     : impresora.costoService500h;
 
-  const costoAmortizacionHora = vMaquina / vidaHoras;
+  const costoAmortizacionHora = vidaHoras > 0 ? vMaquina / vidaHoras : 0;
   const costoServiceHora = costoService / 500;
   const costoDesgasteYService = tImp * (costoAmortizacionHora + costoServiceHora);
 
-  // 4. Insumos Extras (LEDs, cables, pegamento, tornillería) y Mano de Obra
+  // 4. Insumos Extras (LEDs, cables, pegamento, tornillería) + recargo opcional y Mano de Obra
   const costoExtras = parseFloat(datos.insumosExternos) || 0;
+  const recargoExtrasPct =
+    datos.recargoExtrasPct !== undefined && datos.recargoExtrasPct !== ""
+      ? Math.max(0, parseFloat(datos.recargoExtrasPct) || 0)
+      : VALORES_DEFECTO.recargoExtrasPct;
+  const recargoExtrasMonto = costoExtras * (recargoExtrasPct / 100);
   const costoManoObra = parseFloat(datos.manoObra) || 0;
 
   // 5. Costo Base de Producción (Lo que lleva margen de ganancia: material, luz y desgaste)
   const costoBaseConMargen = costoMat + costoEnergia + costoDesgasteYService;
 
-  // 6. Costo de Producción Total (Extras y Mano de Obra se suman al final sin margen encima)
+  // 6. Costo de Producción Total (Costo real puro sin recargos)
   const costoProduccionTotal = costoBaseConMargen + costoExtras + costoManoObra;
 
-  // 7. Ganancia Neta Libre (ej. 100% = x2, 200% = x3)
+  // 7. Ganancia Neta Libre (ej. 100% = x2, 150% = x2.5, 200% = x3) + recargo opcional sobre extras
   const margen = datos.margenGanancia !== undefined && datos.margenGanancia !== "" 
     ? parseFloat(datos.margenGanancia) 
     : VALORES_DEFECTO.margenGanancia;
-  const gananciaNeta = costoBaseConMargen * (margen / 100);
+  const gananciaImpresion = costoBaseConMargen * (margen / 100);
+  const gananciaNeta = gananciaImpresion + recargoExtrasMonto;
 
   // 8. Precio de Venta Base
   const precioVentaBase = costoProduccionTotal + gananciaNeta;
@@ -118,22 +126,41 @@ export const calcularPresupuestoFinal = (datos) => {
   const montoDescuento = precioVentaBase * porcentajeDescuento;
   const precioVentaFinal = precioVentaBase - montoDescuento;
 
+  // 10. Precios por Canal (Contado/Transferencia vs MercadoLibre/Tarjeta MP)
+  const comisionCanalPct =
+    datos.comisionCanalPct !== undefined && datos.comisionCanalPct !== ""
+      ? Math.max(0, parseFloat(datos.comisionCanalPct) || 0)
+      : VALORES_DEFECTO.comisionCanalPct;
+  const precioContadoRedondeado = redondearPrecioCliente(precioVentaFinal);
+  const precioCanalMP = redondearPrecioCliente(precioVentaFinal * (1 + comisionCanalPct / 100));
+
   return {
     id: Date.now(),
     nombre: datos.nombreProyecto || "Sin Nombre",
     impresoraId: impresora.id,
     impresoraNombre: impresora.nombre,
     costoProduccion: costoProduccionTotal,
+    costoBaseImpresion: costoBaseConMargen,
     precioOriginal: precioVentaBase,
     precioVenta: precioVentaFinal,
+    precioContadoRedondeado,
+    precioCanalMP,
+    comisionCanalPct,
     montoDescuento: montoDescuento,
     margenUsado: margen,
+    recargoExtrasPct,
+    recargoExtrasMonto,
+    gananciaNeta: Math.max(0, precioVentaFinal - costoProduccionTotal),
     detalle: {
       luz: costoEnergia,
       kwhConsumidos: energiaKWh,
       material: costoMat,
       desgasteYService: costoDesgasteYService,
+      costoHoraMaquina: costoAmortizacionHora + costoServiceHora,
       extras: costoExtras,
+      extrasConRecargo: costoExtras + recargoExtrasMonto,
+      recargoExtrasPct,
+      recargoExtrasMonto,
       notaExtras: datos.detalleExtras || "",
       manoObra: costoManoObra
     }
