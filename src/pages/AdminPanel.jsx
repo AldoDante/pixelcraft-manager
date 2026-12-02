@@ -7,6 +7,8 @@ import ModuloVentas from '../components/ModuloVentas';
 import AjustesGlobales from '../components/AjustesGlobales';
 import CalculadoraForm from '../components/CalculadoraForm';
 import ChatAsistenteIA from '../components/ChatAsistenteIA';
+import PanelControlOwner from '../components/PanelControlOwner';
+import { esCuentaOwner, registrarAuditoria } from '../utils/auditoria';
 import { db, auth } from '../firebase';
 import {
   collection,
@@ -42,8 +44,11 @@ function AdminPanel() {
   const [loggingIn, setLoggingIn] = useState(false);
 
   const isLogged = Boolean(user);
+  const esOwner = esCuentaOwner(user);
   const nombreEmisor =
     NOMBRES_SOCIOS[user?.email?.toLowerCase()] || user?.displayName || user?.email || 'PixelCraft 3D';
+  const iframeStudioRef = useRef(null);
+  const pendingStudioLoadRef = useRef(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -53,13 +58,29 @@ function AdminPanel() {
     return () => unsubscribe();
   }, []);
 
-  // Puente en tiempo real desde el iframe de PixelCraft LED Studio (/studio/) -> CalculadoraForm
+  // Puente en tiempo real desde el iframe de PixelCraft LED Studio (/studio/) -> Manager (Cotizador + Auditoría)
   useEffect(() => {
     if (!isLogged) return;
     const onMessage = (event) => {
       if (event.origin !== window.location.origin) return;
       const data = event.data;
-      if (!data || data.type !== 'PIXELCRAFT_STUDIO_TO_MANAGER') return;
+      if (!data) return;
+
+      if (data.type === 'PIXELCRAFT_STUDIO_AUDIT_EVENT') {
+        registrarAuditoria({
+          modulo: 'studio',
+          accion: data.accion || 'studio_exportar_zip',
+          titulo: data.titulo || 'Cartel LED Studio',
+          resumen: data.resumen || '',
+          datos: data.datos || null,
+          siluetaSvg: data.siluetaSvg || null,
+          proyectoStudioJson: data.proyectoStudioJson || null,
+          nombreArchivoProyecto: data.nombreArchivoProyecto || '',
+        });
+        return;
+      }
+
+      if (data.type !== 'PIXELCRAFT_STUDIO_TO_MANAGER') return;
 
       const campos = mapearCarteleriaAFormulario({
         nombreProyecto: data.nombreProyecto,
@@ -97,6 +118,12 @@ function AdminPanel() {
     try {
       await signInWithEmailAndPassword(auth, credenciales.email.trim(), credenciales.password);
       setCredenciales({ email: '', password: '' });
+      registrarAuditoria({
+        modulo: 'acceso',
+        accion: 'sesion_iniciada',
+        titulo: 'Ingreso a PixelCraft Admin',
+        resumen: `Sesión iniciada por ${credenciales.email.trim().toLowerCase()}`,
+      });
     } catch (error) {
       console.error("Error de autenticación:", error.code);
       if (
@@ -279,12 +306,34 @@ function AdminPanel() {
       const margenNum = parseFloat(config.margen) || 100;
       const recargoExtrasNum = Math.max(0, parseFloat(config.recargoExtrasPct) || 0);
       const comisionCanalNum = Math.max(0, parseFloat(config.comisionCanalPct) || 0);
-      await setDoc(doc(db, "configuracion", "global"), {
+      const configAnterior = {
+        kwh: config.kwh,
+        margen: config.margen,
+        recargoExtrasPct: config.recargoExtrasPct,
+        comisionCanalPct: config.comisionCanalPct,
+      };
+      const configNueva = {
         kwh: kwhNum,
         margen: margenNum,
         recargoExtrasPct: recargoExtrasNum,
         comisionCanalPct: comisionCanalNum,
-        impresoras: config.impresoras || {}
+        impresoras: config.impresoras || {},
+      };
+      await setDoc(doc(db, "configuracion", "global"), configNueva);
+      registrarAuditoria({
+        modulo: 'config',
+        accion: 'config_actualizada',
+        titulo: 'Configuración global actualizada',
+        resumen: `kWh: ${configAnterior.kwh}→${kwhNum} · Margen: ${configAnterior.margen}%→${margenNum}% · Extras: ${configAnterior.recargoExtrasPct}%→${recargoExtrasNum}% · Canal: ${configAnterior.comisionCanalPct}%→${comisionCanalNum}%`,
+        datos: {
+          antes: configAnterior,
+          despues: {
+            kwh: kwhNum,
+            margen: margenNum,
+            recargoExtrasPct: recargoExtrasNum,
+            comisionCanalPct: comisionCanalNum,
+          },
+        },
       });
       if (!editandoId) {
         setForm((prev) => ({
@@ -486,11 +535,43 @@ function AdminPanel() {
         const idActual = editandoId;
         await updateDoc(doc(db, "calculos", idActual), datosAGuardar);
         await sincronizarCatalogoPublico(idActual, datosAGuardar);
+        registrarAuditoria({
+          modulo: 'calculos',
+          accion: 'calculo_editado',
+          titulo: `Editó cálculo: ${datosAGuardar.nombre}`,
+          resumen: `Precio $${Math.round(datosAGuardar.precioVenta || 0).toLocaleString('es-AR')} · ${datosAGuardar.pesoTotal} g · ${datosAGuardar.horas.toFixed(1)}h`,
+          datos: {
+            firestoreId: idActual,
+            clienteNombre: datosAGuardar.clienteNombre,
+            nombreProyecto: datosAGuardar.nombre,
+            precioVenta: datosAGuardar.precioVenta,
+            costoProduccion: datosAGuardar.costoProduccion,
+            pesoTotal: datosAGuardar.pesoTotal,
+            formSnapshot: form,
+            resultadoSnapshot: datosAGuardar,
+          },
+        });
         cancelarEdicion();
       } else {
         datosAGuardar.id = Date.now();
         const docRef = await addDoc(collection(db, "calculos"), datosAGuardar);
         await sincronizarCatalogoPublico(docRef.id, datosAGuardar);
+        registrarAuditoria({
+          modulo: 'calculos',
+          accion: 'calculo_creado',
+          titulo: `Guardó cálculo: ${datosAGuardar.nombre}`,
+          resumen: `Precio $${Math.round(datosAGuardar.precioVenta || 0).toLocaleString('es-AR')} · ${datosAGuardar.pesoTotal} g · ${datosAGuardar.horas.toFixed(1)}h`,
+          datos: {
+            firestoreId: docRef.id,
+            clienteNombre: datosAGuardar.clienteNombre,
+            nombreProyecto: datosAGuardar.nombre,
+            precioVenta: datosAGuardar.precioVenta,
+            costoProduccion: datosAGuardar.costoProduccion,
+            pesoTotal: datosAGuardar.pesoTotal,
+            formSnapshot: form,
+            resultadoSnapshot: datosAGuardar,
+          },
+        });
         setCalculoFinalizado(true);
       }
       setUltimoResultado(datosAGuardar);
@@ -503,10 +584,30 @@ function AdminPanel() {
   const eliminarProyecto = async (idFirestore) => {
     if (confirm("¿Borrar este proyecto?")) {
       try {
+        const proyectoBorrado = proyectos.find((p) => p.firestoreId === idFirestore) || null;
         const batch = writeBatch(db);
         batch.delete(doc(db, "calculos", idFirestore));
         batch.delete(doc(db, "catalogo_publico", idFirestore));
         await batch.commit();
+        registrarAuditoria({
+          modulo: 'calculos',
+          accion: 'calculo_eliminado',
+          titulo: `Eliminó cálculo: ${proyectoBorrado?.nombre || idFirestore}`,
+          resumen: proyectoBorrado
+            ? `Cliente: ${proyectoBorrado.clienteNombre || '-'} · Precio $${Math.round(proyectoBorrado.precioVenta || 0).toLocaleString('es-AR')} · ${proyectoBorrado.pesoTotal || 0} g`
+            : `ID ${idFirestore}`,
+          datos: proyectoBorrado
+            ? {
+                clienteNombre: proyectoBorrado.clienteNombre || '',
+                nombreProyecto: proyectoBorrado.nombre || '',
+                precioVenta: proyectoBorrado.precioVenta || 0,
+                costoProduccion: proyectoBorrado.costoProduccion || 0,
+                pesoTotal: proyectoBorrado.pesoTotal || '',
+                proyectoSnapshot: proyectoBorrado,
+                resultadoSnapshot: proyectoBorrado,
+              }
+            : { firestoreId: idFirestore },
+        });
         if (editandoId === idFirestore) cancelarEdicion();
       } catch (error) {
         console.error("Error al eliminar proyecto:", error);
@@ -518,6 +619,8 @@ function AdminPanel() {
   const limpiarTodo = async () => {
     if (confirm("⚠️ ¿ESTÁS SEGURO? Esto borrará todo el historial y los productos publicados en el catálogo.")) {
       try {
+        const cantidadBorrada = proyectos.length;
+        const nombresResumen = proyectos.slice(0, 12).map((p) => p.nombre).filter(Boolean);
         // Firestore permite hasta 500 operaciones por batch (2 ops por proyecto -> bloques de 200)
         for (let i = 0; i < proyectos.length; i += 200) {
           const batch = writeBatch(db);
@@ -527,11 +630,48 @@ function AdminPanel() {
           });
           await batch.commit();
         }
+        registrarAuditoria({
+          modulo: 'calculos',
+          accion: 'historial_vaciado',
+          titulo: `Vació el historial completo (${cantidadBorrada} proyectos)`,
+          resumen: nombresResumen.length > 0 ? `Incluía: ${nombresResumen.join(', ')}` : 'Historial vaciado',
+          datos: { cantidadBorrada, proyectos: nombresResumen },
+        });
         cancelarEdicion();
       } catch (error) {
         console.error("Error limpiando historial:", error);
         alert("No se pudo borrar el historial completo.");
       }
+    }
+  };
+
+  const restaurarCalculoDesdeAuditoria = async (proyectoSnap) => {
+    if (!proyectoSnap) return;
+    const { firestoreId: _oldId, ...rest } = proyectoSnap;
+    const restaurado = {
+      ...rest,
+      id: Date.now(),
+      restauradoPor: nombreEmisor,
+    };
+    const docRef = await addDoc(collection(db, "calculos"), restaurado);
+    await sincronizarCatalogoPublico(docRef.id, restaurado);
+  };
+
+  const abrirProyectoAuditoriaEnStudio = (payloadJson, label) => {
+    setStudioCargado(true);
+    setTabActiva('studio');
+    setSidebarColapsado(true);
+    const msg = {
+      type: 'PIXELCRAFT_MANAGER_LOAD_PROJECT',
+      payloadJson,
+      label: label || 'Copia de auditoría',
+    };
+    if (iframeStudioRef.current?.contentWindow) {
+      iframeStudioRef.current.contentWindow.postMessage(msg, window.location.origin);
+      setAvisoStudio(`💡 Proyecto cargado en LED Studio: ${label || 'Copia de auditoría'}`);
+      setTimeout(() => setAvisoStudio(''), 5000);
+    } else {
+      pendingStudioLoadRef.current = msg;
     }
   };
 
@@ -724,6 +864,22 @@ function AdminPanel() {
             <span>Configuración</span>
           </button>
 
+          {esOwner && (
+            <button
+              type="button"
+              className={`pc-side-item ${tabActiva === 'control' ? 'active' : ''}`}
+              onClick={() => navegarA('control')}
+              style={
+                tabActiva === 'control'
+                  ? { borderColor: 'rgba(168, 85, 247, 0.55)', color: '#e9d5ff' }
+                  : undefined
+              }
+            >
+              <span className="pc-side-ico">🛡️</span>
+              <span>Control / Auditoría</span>
+            </button>
+          )}
+
           <div className="pc-nav-group-label mt-3">HERRAMIENTAS</div>
           <button
             type="button"
@@ -818,6 +974,8 @@ function AdminPanel() {
                 ? 'PixelCraft Finance'
                 : tabActiva === 'config'
                 ? 'Configuración del Taller'
+                : tabActiva === 'control'
+                ? 'Panel de Control y Auditoría'
                 : 'PixelCraft Cost Lab'}
             </span>
           </div>
@@ -845,6 +1003,15 @@ function AdminPanel() {
               >
                 ⚙️ Config
               </button>
+              {esOwner && (
+                <button
+                  type="button"
+                  className={`pc-strip-pill ${tabActiva === 'control' ? 'active' : ''}`}
+                  onClick={() => navegarA('control')}
+                >
+                  🛡️ Control
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -882,9 +1049,21 @@ function AdminPanel() {
               }}
             >
               <iframe
+                ref={iframeStudioRef}
                 title="PixelCraft LED Studio 3D"
                 src="/studio/index.html?embedded=1"
                 allow="local-fonts"
+                onLoad={() => {
+                  if (pendingStudioLoadRef.current && iframeStudioRef.current?.contentWindow) {
+                    const msg = pendingStudioLoadRef.current;
+                    pendingStudioLoadRef.current = null;
+                    setTimeout(() => {
+                      iframeStudioRef.current?.contentWindow?.postMessage(msg, window.location.origin);
+                      setAvisoStudio(`💡 Proyecto cargado en LED Studio: ${msg.label || 'Copia de auditoría'}`);
+                      setTimeout(() => setAvisoStudio(''), 5000);
+                    }, 900);
+                  }
+                }}
                 style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
               />
             </div>
@@ -1006,6 +1185,53 @@ function AdminPanel() {
                   nombreEmisor={nombreEmisor}
                   proyectoInicial={ventaInicial?.proyecto || null}
                   onCerrarModalInicial={() => setVentaInicial(null)}
+                />
+              </div>
+            </section>
+          )}
+
+          {esOwner && tabActiva === 'control' && (
+            <section className="pc-module-shell" aria-label="Panel de Control y Auditoría">
+              <header className="pc-module-topbar">
+                <div className="pc-module-brand">
+                  <div
+                    className="pc-module-icon"
+                    style={{
+                      background: 'rgba(168, 85, 247, 0.16)',
+                      borderColor: 'rgba(168, 85, 247, 0.5)',
+                      color: '#d8b4fe',
+                    }}
+                    aria-hidden="true"
+                  >
+                    🛡️
+                  </div>
+                  <div>
+                    <div className="pc-module-title-row">
+                      <span className="pc-module-title-base">PixelCraft</span>
+                      <span className="pc-module-title-accent" style={{ color: '#c084fc' }}>
+                        Control
+                      </span>
+                      <span className="pc-module-version">Solo Owner</span>
+                    </div>
+                    <div className="pc-module-subtitle">
+                      Registro inborrable de cotizaciones, carteles exportados (.pixel) y eliminaciones
+                    </div>
+                  </div>
+                </div>
+
+                <span className="pc-module-pill cloud">
+                  <span className="pc-module-pill-dot" />
+                  Solo {user?.email}
+                </span>
+              </header>
+
+              <div className="pc-module-body">
+                <PanelControlOwner
+                  user={user}
+                  config={config}
+                  nombreEmisor={nombreEmisor}
+                  onAbrirProyectoEnStudio={abrirProyectoAuditoriaEnStudio}
+                  onRestaurarCalculo={restaurarCalculoDesdeAuditoria}
                 />
               </div>
             </section>

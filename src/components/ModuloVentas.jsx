@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { db } from '../firebase';
 import { collection, addDoc, deleteDoc, doc } from 'firebase/firestore';
+import { registrarAuditoria } from '../utils/auditoria';
 import { redondearPrecioCliente } from '../utils/calculos';
 import {
   CATEGORIAS_GASTO,
@@ -124,6 +125,13 @@ function ModuloVentas({
 
     try {
       await addDoc(collection(db, 'ventas'), nuevaVenta);
+      registrarAuditoria({
+        modulo: 'ventas',
+        accion: 'venta_creada',
+        titulo: `Venta: ${nuevaVenta.productoNombre} (${nuevaVenta.cliente})`,
+        resumen: `Total $${Math.round(nuevaVenta.precioTotal).toLocaleString('es-AR')} · x${nuevaVenta.cantidad} · ${nuevaVenta.metodoPago}`,
+        datos: nuevaVenta,
+      });
       cerrarModalVenta();
     } catch (err) {
       console.error('Error guardando venta:', err);
@@ -134,7 +142,17 @@ function ModuloVentas({
   const handleEliminarVenta = async (firestoreId) => {
     if (window.confirm('¿Seguro que deseas eliminar este registro de venta?')) {
       try {
+        const ventaEliminada = ventas.find((v) => v.firestoreId === firestoreId) || null;
         await deleteDoc(doc(db, 'ventas', firestoreId));
+        registrarAuditoria({
+          modulo: 'ventas',
+          accion: 'venta_eliminada',
+          titulo: `Venta eliminada: ${ventaEliminada?.productoNombre || firestoreId}`,
+          resumen: ventaEliminada
+            ? `Cliente: ${ventaEliminada.cliente || '-'} · Total $${Math.round(ventaEliminada.precioTotal || 0).toLocaleString('es-AR')} · Fecha ${ventaEliminada.fecha || '-'}`
+            : `ID ${firestoreId}`,
+          datos: ventaEliminada || { firestoreId },
+        });
       } catch (err) {
         console.error('Error al eliminar venta:', err);
         alert('Error al eliminar la venta.');
@@ -145,7 +163,17 @@ function ModuloVentas({
   const handleEliminarGasto = async (firestoreId) => {
     if (window.confirm('¿Seguro que deseas eliminar este gasto del taller?')) {
       try {
+        const gastoEliminado = gastos.find((g) => g.firestoreId === firestoreId) || null;
         await deleteDoc(doc(db, 'gastos', firestoreId));
+        registrarAuditoria({
+          modulo: 'ventas',
+          accion: 'gasto_eliminado',
+          titulo: `Gasto eliminado: ${gastoEliminado?.descripcion || firestoreId}`,
+          resumen: gastoEliminado
+            ? `$${Math.round(gastoEliminado.monto || 0).toLocaleString('es-AR')} · ${gastoEliminado.categoria || '-'} · ${gastoEliminado.fecha || '-'}`
+            : `ID ${firestoreId}`,
+          datos: gastoEliminado || { firestoreId },
+        });
       } catch (err) {
         console.error('Error al eliminar gasto:', err);
         alert('Error al eliminar el gasto.');

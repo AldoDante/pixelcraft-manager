@@ -10,6 +10,7 @@ import {
   generarTextoPresupuestoDirecto,
   soportaCompartirPdf,
 } from '../utils/pdfPresupuesto';
+import { registrarAuditoria } from '../utils/auditoria';
 
 const OPCIONES_MEDIOS_PAGO = [
   { id: 'efectivo', label: 'Efectivo' },
@@ -154,6 +155,35 @@ function CalculadoraForm({
         compartir,
       });
       if (!res?.cancelado) {
+        registrarAuditoria({
+          modulo: 'cotizaciones',
+          accion: compartir ? 'cotizacion_pdf_compartido' : 'cotizacion_pdf',
+          titulo: `PDF: ${form.nombreProyecto || 'Presupuesto 3D'}${form.clienteNombre ? ` · ${form.clienteNombre}` : ''}`,
+          resumen: `Total cliente: $${Math.round(redondearPrecioCliente(resultadoVivo?.precioVenta || 0)).toLocaleString('es-AR')} · ${form.pesoTotal || 0} g · ${form.tiempoHoras || 0}h ${form.tiempoMinutos || 0}m`,
+          datos: {
+            clienteNombre: form.clienteNombre || '',
+            clienteDireccion: form.clienteDireccion || '',
+            nombreProyecto: form.nombreProyecto || '',
+            tipoProyecto: form.tipoProyecto || 'impresion_3d',
+            precioVenta: resultadoVivo?.precioVenta || 0,
+            precioRedondeado: redondearPrecioCliente(resultadoVivo?.precioVenta || 0),
+            costoProduccion: resultadoVivo?.costoProduccion || 0,
+            pesoTotal: form.pesoTotal || '',
+            tiempoHoras: form.tiempoHoras || '',
+            tiempoMinutos: form.tiempoMinutos || '',
+            material: form.material || '',
+            impresoraId: form.impresoraId || '',
+            insumosExternos: form.insumosExternos || '',
+            detalleExtras: form.detalleExtras || '',
+            manoObra: form.manoObra || '',
+            margenGanancia: form.margenGanancia,
+            descuento: form.descuento || '',
+            mediosPago: mediosSeleccionados,
+            textoPresupuesto: textoDirecto,
+            formSnapshot: form,
+            resultadoSnapshot: resultadoVivo,
+          },
+        });
         setPdfEstado('listo');
         setTimeout(() => setPdfEstado(''), 2200);
       } else {
@@ -176,6 +206,22 @@ function CalculadoraForm({
       resultado: resultadoVivo,
       nombreEmisor,
       incluirPrecioCanal: mediosSeleccionados.includes('Tarjeta de crédito (MP)'),
+    });
+    registrarAuditoria({
+      modulo: 'cotizaciones',
+      accion: 'cotizacion_whatsapp',
+      titulo: `WhatsApp: ${form.nombreProyecto || 'Presupuesto 3D'}${form.clienteNombre ? ` · ${form.clienteNombre}` : ''}`,
+      resumen: `Total cliente: $${Math.round(redondearPrecioCliente(resultadoVivo?.precioVenta || 0)).toLocaleString('es-AR')} · ${form.pesoTotal || 0} g`,
+      datos: {
+        clienteNombre: form.clienteNombre || '',
+        nombreProyecto: form.nombreProyecto || '',
+        precioVenta: resultadoVivo?.precioVenta || 0,
+        precioRedondeado: redondearPrecioCliente(resultadoVivo?.precioVenta || 0),
+        costoProduccion: resultadoVivo?.costoProduccion || 0,
+        mensajeWhatsApp: mensaje,
+        formSnapshot: form,
+        resultadoSnapshot: resultadoVivo,
+      },
     });
     try {
       await navigator.clipboard.writeText(mensaje);

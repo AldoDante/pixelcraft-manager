@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { db } from '../firebase';
 import { collection, addDoc } from 'firebase/firestore';
+import { registrarAuditoria } from '../utils/auditoria';
 import {
   CATEGORIAS_GASTO,
   obtenerHoyISO,
@@ -46,6 +47,13 @@ function ModalGasto({ saldoCajaHistorico, nombreEmisor, onClose }) {
       };
 
       await addDoc(collection(db, 'gastos'), nuevoGasto);
+      registrarAuditoria({
+        modulo: 'ventas',
+        accion: 'gasto_creado',
+        titulo: `Gasto: ${nuevoGasto.descripcion}`,
+        resumen: `$${Math.round(nuevoGasto.monto).toLocaleString('es-AR')} · ${nuevoGasto.categoria} · ${nuevoGasto.metodoPago}`,
+        datos: nuevoGasto,
+      });
       onClose();
     } catch (err) {
       console.error('Error guardando gasto:', err);

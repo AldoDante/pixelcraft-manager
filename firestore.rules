@@ -11,6 +11,12 @@ service cloud.firestore {
         ];
     }
 
+    function esOwner() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email == 'dante.acuario79@gmail.com';
+    }
+
     // Catálogo visible para clientes (solo campos comerciales, sin costos internos ni clientes)
     match /catalogo_publico/{productoId} {
       allow read: if true;
@@ -37,6 +43,20 @@ service cloud.firestore {
     // Reservada para futuros diseños del módulo de Cartelería LED 3D
     match /disenos_carteleria/{disenoId} {
       allow read, write: if esSocio();
+    }
+
+    // Auditoría inborrable: cualquier socio registra eventos, SOLO el dueño puede leer, NADIE puede editar ni borrar
+    match /auditoria_actividad/{eventoId} {
+      allow create: if esSocio();
+      allow read: if esOwner();
+      allow update, delete: if false;
+    }
+
+    // Copias exactas de proyectos (.pixel) exportados/guardados en LED Studio (inborrables, solo lectura del dueño)
+    match /auditoria_proyectos/{proyectoId} {
+      allow create: if esSocio();
+      allow read: if esOwner();
+      allow update, delete: if false;
     }
 
     // Bloqueo por defecto para cualquier otra ruta

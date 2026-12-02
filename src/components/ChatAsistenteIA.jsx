@@ -3,6 +3,7 @@ import { auth } from '../firebase';
 import { PERFILES_IMPRESORAS, calcularPresupuestoFinal, redondearPrecioCliente } from '../utils/calculos';
 import { calcularResumenContable } from '../utils/contabilidad';
 import { exportarPresupuestoPdf, soportaCompartirPdf } from '../utils/pdfPresupuesto';
+import { registrarAuditoria } from '../utils/auditoria';
 
 const formatoARS = (valor) => {
   const num = Number(valor);
@@ -188,6 +189,25 @@ function ChatAsistenteIA({
         compartir,
       });
       if (!res?.cancelado) {
+        registrarAuditoria({
+          modulo: 'cotizaciones',
+          accion: 'cotizacion_ia_pdf',
+          titulo: `PDF IA: ${form?.nombreProyecto || resultadoEnVivo?.nombre || 'Presupuesto IA'}${form?.clienteNombre ? ` · ${form.clienteNombre}` : ''}`,
+          resumen: resultadoEnVivo?.precioVenta
+            ? `Total cliente: $${Math.round(redondearPrecioCliente(resultadoEnVivo.precioVenta)).toLocaleString('es-AR')} (Asistente IA)`
+            : 'Presupuesto generado desde Asistente IA',
+          datos: {
+            clienteNombre: form?.clienteNombre || '',
+            nombreProyecto: form?.nombreProyecto || resultadoEnVivo?.nombre || '',
+            precioVenta: resultadoEnVivo?.precioVenta || 0,
+            precioRedondeado: resultadoEnVivo?.precioVenta
+              ? redondearPrecioCliente(resultadoEnVivo.precioVenta)
+              : 0,
+            textoPresupuesto: contenidoIA || '',
+            formSnapshot: form || null,
+            resultadoSnapshot: resultadoEnVivo || null,
+          },
+        });
         setPdfFeedbackIdx(idx);
         setTimeout(() => setPdfFeedbackIdx(null), 2000);
       }
