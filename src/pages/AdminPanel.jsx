@@ -1267,7 +1267,11 @@ function AdminPanel() {
 
                 <div className="pc-module-status-group">
                   <span className="pc-module-pill">
-                    🧾 {ventas.length} {ventas.length === 1 ? 'venta' : 'ventas'} · {gastos.length} {gastos.length === 1 ? 'gasto' : 'gastos'}
+                    {(() => {
+                      const cantGastos = gastos.filter((g) => g?.tipoMovimiento !== 'ingreso_caja').length;
+                      const cantIngresosCaja = gastos.length - cantGastos;
+                      return `🧾 ${ventas.length} ${ventas.length === 1 ? 'venta' : 'ventas'} · ${cantGastos} ${cantGastos === 1 ? 'gasto' : 'gastos'}${cantIngresosCaja > 0 ? ` · ${cantIngresosCaja} ${cantIngresosCaja === 1 ? 'ingreso caja' : 'ingresos caja'}` : ''}`;
+                    })()}
                   </span>
                   <span className="pc-module-pill cloud">
                     <span className="pc-module-pill-dot" />

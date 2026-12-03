@@ -5,6 +5,7 @@ import { registrarAuditoria } from '../utils/auditoria';
 import { redondearPrecioCliente } from '../utils/calculos';
 import {
   CATEGORIAS_GASTO,
+  CATEGORIAS_INGRESO_CAJA,
   calcularResumenContable,
   formatearClaveMes,
   formatearFechaARDesdeISO,
@@ -15,6 +16,7 @@ import {
   obtenerSocio2Venta,
 } from '../utils/contabilidad';
 import ModalGasto from './ModalGasto';
+import ModalIngresoCaja from './ModalIngresoCaja';
 
 const crearEstadoInicialVenta = (proyectoInicial) => {
   const hoyISO = obtenerHoyISO();
@@ -50,7 +52,8 @@ function ModuloVentas({
 }) {
   const [modalVentaAbierto, setModalVentaAbierto] = useState(Boolean(proyectoInicial));
   const [modalGastoAbierto, setModalGastoAbierto] = useState(false);
-  const [subTab, setSubTab] = useState('ventas'); // 'ventas' | 'gastos' | 'balance'
+  const [modalIngresoCajaAbierto, setModalIngresoCajaAbierto] = useState(false);
+  const [subTab, setSubTab] = useState('ventas'); // 'ventas' | 'gastos' | 'ingresos' | 'balance'
   const [periodo, setPeriodo] = useState('todos'); // 'todos' | 'YYYY-MM'
   const [ventaForm, setVentaForm] = useState(() => crearEstadoInicialVenta(proyectoInicial));
 
@@ -181,6 +184,27 @@ function ModuloVentas({
     }
   };
 
+  const handleEliminarIngresoCaja = async (firestoreId) => {
+    if (window.confirm('¿Seguro que deseas eliminar este ingreso de Caja PixelCraft?')) {
+      try {
+        const ingresoEliminado = gastos.find((g) => g.firestoreId === firestoreId) || null;
+        await deleteDoc(doc(db, 'gastos', firestoreId));
+        registrarAuditoria({
+          modulo: 'ventas',
+          accion: 'ingreso_caja_eliminado',
+          titulo: `Ingreso a Caja eliminado: ${ingresoEliminado?.descripcion || firestoreId}`,
+          resumen: ingresoEliminado
+            ? `+$${Math.round(ingresoEliminado.monto || 0).toLocaleString('es-AR')} · ${ingresoEliminado.categoria || '-'} · ${ingresoEliminado.fecha || '-'}`
+            : `ID ${firestoreId}`,
+          datos: ingresoEliminado || { firestoreId },
+        });
+      } catch (err) {
+        console.error('Error al eliminar ingreso de caja:', err);
+        alert('Error al eliminar el ingreso de caja.');
+      }
+    }
+  };
+
   const etiquetaPeriodo = formatearClaveMes(periodo);
   const cajaNegativa = resumen.saldoCajaPeriodo < 0;
 
@@ -242,6 +266,19 @@ function ModuloVentas({
               type="button"
               className="btn btn-sm fw-bold px-3 py-2"
               style={{
+                backgroundColor: '#00ff88',
+                color: '#0b0e14',
+                boxShadow: '0 0 10px rgba(0,255,136,0.3)',
+              }}
+              onClick={() => setModalIngresoCajaAbierto(true)}
+              title="Cargar fondo inicial, aporte de socios o dinero directo a Caja PixelCraft"
+            >
+              + INGRESAR A CAJA
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm fw-bold px-3 py-2"
+              style={{
                 backgroundColor: '#ffaa00',
                 color: '#0b0e14',
                 boxShadow: '0 0 10px rgba(255,170,0,0.3)',
@@ -294,6 +331,14 @@ function ModuloVentas({
             </h4>
             <div style={{ fontSize: '0.72rem', color: '#bbb' }}>
               <span className="text-success">+30%: {formatoMoneda(resumen.aporteCaja30)}</span>
+              {resumen.totalIngresosCaja > 0 && (
+                <>
+                  {' · '}
+                  <span style={{ color: '#00ff88' }}>
+                    +Caja: {formatoMoneda(resumen.totalIngresosCaja)}
+                  </span>
+                </>
+              )}
               {' · '}
               <span className="text-danger">Gastos: -{formatoMoneda(resumen.totalGastos)}</span>
             </div>
@@ -367,9 +412,21 @@ function ModuloVentas({
           type="button"
           className="btn btn-sm fw-bold px-3 py-2"
           style={{
-            backgroundColor: subTab === 'balance' ? '#00ff88' : '#151921',
-            color: subTab === 'balance' ? '#0b0e14' : '#00ff88',
+            backgroundColor: subTab === 'ingresos' ? '#00ff88' : '#151921',
+            color: subTab === 'ingresos' ? '#0b0e14' : '#00ff88',
             border: '1px solid #00ff88',
+          }}
+          onClick={() => setSubTab('ingresos')}
+        >
+          🏦 INGRESOS A CAJA ({resumen.ingresosCajaFiltrados.length})
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm fw-bold px-3 py-2"
+          style={{
+            backgroundColor: subTab === 'balance' ? '#38bdf8' : '#151921',
+            color: subTab === 'balance' ? '#0b0e14' : '#38bdf8',
+            border: '1px solid #38bdf8',
           }}
           onClick={() => setSubTab('balance')}
         >
@@ -571,6 +628,110 @@ function ModuloVentas({
         </div>
       )}
 
+      {/* SUB-VISTA 2B: TABLA DE INGRESOS DIRECTOS A CAJA (FONDO INICIAL / APORTES) */}
+      {subTab === 'ingresos' && (
+        <div
+          className="card shadow"
+          style={{ backgroundColor: '#151921', border: '1px solid #2a2f3a' }}
+        >
+          <div
+            className="card-header d-flex justify-content-between align-items-center py-3"
+            style={{ backgroundColor: '#0b0e14', borderBottom: '1px solid #00ff88' }}
+          >
+            <span className="fw-bold" style={{ color: '#00ff88', fontSize: '0.85rem', letterSpacing: '0.5px' }}>
+              INGRESOS DIRECTOS A CAJA — {etiquetaPeriodo.toUpperCase()} ({resumen.ingresosCajaFiltrados.length})
+            </span>
+            <span className="small fw-bold font-mono" style={{ color: '#00ff88' }}>
+              Total ingresado: +{formatoMoneda(resumen.totalIngresosCaja)}
+            </span>
+          </div>
+
+          <div className="card-body p-0 table-responsive">
+            {resumen.ingresosCajaFiltrados.length === 0 ? (
+              <div className="text-center py-5">
+                <p className="text-muted small mb-3">
+                  No hay ingresos directos a Caja cargados para {etiquetaPeriodo.toLowerCase()}.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-sm fw-bold"
+                  style={{ border: '1px solid #00ff88', color: '#00ff88' }}
+                  onClick={() => setModalIngresoCajaAbierto(true)}
+                >
+                  + Cargar fondo inicial / ingreso a Caja
+                </button>
+              </div>
+            ) : (
+              <table
+                className="table table-dark table-hover align-middle mb-0"
+                style={{ backgroundColor: 'transparent' }}
+              >
+                <thead>
+                  <tr className="small text-muted" style={{ borderBottom: '1px solid #2a2f3a' }}>
+                    <th className="ps-3">Fecha</th>
+                    <th>Motivo</th>
+                    <th>Descripción</th>
+                    <th>Origen / Aporte</th>
+                    <th>Medio</th>
+                    <th>Cargado por</th>
+                    <th style={{ color: '#00ff88' }}>Monto</th>
+                    <th className="text-end pe-3">Acción</th>
+                  </tr>
+                </thead>
+                <tbody className="small">
+                  {resumen.ingresosCajaFiltrados.map((item) => {
+                    const metaCat =
+                      CATEGORIAS_INGRESO_CAJA.find((c) => c.id === item.categoria) ||
+                      CATEGORIAS_INGRESO_CAJA[CATEGORIAS_INGRESO_CAJA.length - 1];
+
+                    return (
+                      <tr key={item.firestoreId} style={{ borderBottom: '1px solid #1a202c' }}>
+                        <td className="ps-3 text-muted">{item.fecha}</td>
+                        <td>
+                          <span
+                            className="badge"
+                            style={{
+                              backgroundColor: 'rgba(0,255,136,0.08)',
+                              color: metaCat.color,
+                              border: `1px solid ${metaCat.color}`,
+                            }}
+                          >
+                            {metaCat.icono} {item.categoria}
+                          </span>
+                        </td>
+                        <td className="fw-bold text-white">{item.descripcion}</td>
+                        <td className="text-muted">{item.origen || '—'}</td>
+                        <td>
+                          <span className="badge border border-secondary text-light">
+                            {item.metodoPago || 'General'}
+                          </span>
+                        </td>
+                        <td className="text-muted" style={{ fontSize: '0.75rem' }}>
+                          {item.registradoPor || '—'}
+                        </td>
+                        <td className="fw-bold font-mono" style={{ color: '#00ff88' }}>
+                          + {formatoMoneda(item.monto)}
+                        </td>
+                        <td className="text-end pe-3">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-danger py-0 px-2 border-0"
+                            onClick={() => handleEliminarIngresoCaja(item.firestoreId)}
+                            title="Eliminar ingreso a caja"
+                          >
+                            ✕
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* SUB-VISTA 3: BALANCE MENSUAL Y GASTOS POR CATEGORÍA */}
       {subTab === 'balance' && (
         <div className="row g-3">
@@ -637,6 +798,11 @@ function ModuloVentas({
                             </td>
                             <td className="text-warning font-mono">
                               +{formatoMoneda(m.aporteCaja30)}
+                              {m.ingresosCaja > 0 && (
+                                <div style={{ fontSize: '0.68rem', color: '#00ff88' }}>
+                                  +Caja: {formatoMoneda(m.ingresosCaja)}
+                                </div>
+                              )}
                             </td>
                             <td className="text-danger font-mono">
                               −{formatoMoneda(m.gastos)}
@@ -919,6 +1085,15 @@ function ModuloVentas({
           saldoCajaHistorico={resumen.saldoCajaHistorico}
           nombreEmisor={nombreEmisor}
           onClose={() => setModalGastoAbierto(false)}
+        />
+      )}
+
+      {/* MODAL INGRESAR DINERO A CAJA PIXELCRAFT */}
+      {modalIngresoCajaAbierto && (
+        <ModalIngresoCaja
+          saldoCajaHistorico={resumen.saldoCajaHistorico}
+          nombreEmisor={nombreEmisor}
+          onClose={() => setModalIngresoCajaAbierto(false)}
         />
       )}
     </div>

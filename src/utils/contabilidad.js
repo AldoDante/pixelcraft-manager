@@ -3,6 +3,7 @@
 // Regla societaria:
 // - 30% de cada venta va a Caja PixelCraft
 // - 35% Aldo Dante / 35% Alejandro Ruiz (intactos)
+// - Ingresos directos a Caja (fondo inicial / aportes) suman 100% a Caja PixelCraft
 // - Todos los gastos del taller se descuentan de Caja PixelCraft
 // ==========================================
 
@@ -15,6 +16,15 @@ export const CATEGORIAS_GASTO = [
   { id: 'Herramientas / Equipo', label: 'Herramientas / Equipo', icono: '🛠️', color: '#34d399' },
   { id: 'Publicidad / Otros', label: 'Publicidad / Otros', icono: '📌', color: '#94a3b8' },
 ];
+
+export const CATEGORIAS_INGRESO_CAJA = [
+  { id: 'Fondo inicial', label: 'Fondo inicial de caja', icono: '🏦', color: '#00ff88' },
+  { id: 'Aporte de socios', label: 'Aporte de socios', icono: '🤝', color: '#00d4ff' },
+  { id: 'Reintegro / Devolución', label: 'Reintegro / Devolución', icono: '🔄', color: '#38bdf8' },
+  { id: 'Otro ingreso', label: 'Otro ingreso a caja', icono: '📌', color: '#a78bfa' },
+];
+
+export const esIngresoCaja = (item) => item?.tipoMovimiento === 'ingreso_caja';
 
 const MESES_ES = [
   'Enero',
@@ -117,23 +127,41 @@ export const obtenerSocio2Venta = (v) => {
 };
 
 export const calcularResumenContable = ({ ventas = [], gastos = [], periodo = 'todos' }) => {
+  // Separar movimientos de la colección `gastos`: egresos reales vs ingresos directos a Caja (fondo inicial / aportes)
+  const gastosRealesTodos = gastos.filter((item) => !esIngresoCaja(item));
+  const ingresosCajaTodos = gastos.filter((item) => esIngresoCaja(item));
+
   const ventasFiltradas =
     periodo === 'todos' ? ventas : ventas.filter((v) => obtenerClaveMes(v) === periodo);
   const gastosFiltrados =
-    periodo === 'todos' ? gastos : gastos.filter((g) => obtenerClaveMes(g) === periodo);
+    periodo === 'todos'
+      ? gastosRealesTodos
+      : gastosRealesTodos.filter((g) => obtenerClaveMes(g) === periodo);
+  const ingresosCajaFiltrados =
+    periodo === 'todos'
+      ? ingresosCajaTodos
+      : ingresosCajaTodos.filter((i) => obtenerClaveMes(i) === periodo);
 
   // Totales del período seleccionado
   const totalFacturado = ventasFiltradas.reduce((acc, v) => acc + (parseFloat(v.precioTotal) || 0), 0);
   const aporteCaja30 = ventasFiltradas.reduce((acc, v) => acc + obtenerAporteCajaVenta(v), 0);
+  const totalIngresosCaja = ingresosCajaFiltrados.reduce(
+    (acc, i) => acc + (parseFloat(i.monto) || 0),
+    0
+  );
   const totalSocio1 = ventasFiltradas.reduce((acc, v) => acc + obtenerSocio1Venta(v), 0);
   const totalSocio2 = ventasFiltradas.reduce((acc, v) => acc + obtenerSocio2Venta(v), 0);
   const totalGastos = gastosFiltrados.reduce((acc, g) => acc + (parseFloat(g.monto) || 0), 0);
-  const saldoCajaPeriodo = aporteCaja30 - totalGastos;
+  const saldoCajaPeriodo = aporteCaja30 + totalIngresosCaja - totalGastos;
 
   // Saldo real acumulado en Caja PixelCraft (histórico completo)
   const aporteCajaHistorico = ventas.reduce((acc, v) => acc + obtenerAporteCajaVenta(v), 0);
-  const gastosHistorico = gastos.reduce((acc, g) => acc + (parseFloat(g.monto) || 0), 0);
-  const saldoCajaHistorico = aporteCajaHistorico - gastosHistorico;
+  const ingresosCajaHistorico = ingresosCajaTodos.reduce(
+    (acc, i) => acc + (parseFloat(i.monto) || 0),
+    0
+  );
+  const gastosHistorico = gastosRealesTodos.reduce((acc, g) => acc + (parseFloat(g.monto) || 0), 0);
+  const saldoCajaHistorico = aporteCajaHistorico + ingresosCajaHistorico - gastosHistorico;
 
   // Desglose de gastos por categoría en el período
   const mapaCategorias = new Map();
@@ -165,6 +193,8 @@ export const calcularResumenContable = ({ ventas = [], gastos = [], periodo = 't
         ingresos: 0,
         cantidadVentas: 0,
         aporteCaja30: 0,
+        ingresosCaja: 0,
+        cantidadIngresosCaja: 0,
         gastos: 0,
         cantidadGastos: 0,
         socio1: 0,
@@ -183,7 +213,13 @@ export const calcularResumenContable = ({ ventas = [], gastos = [], periodo = 't
     row.socio2 += obtenerSocio2Venta(v);
   });
 
-  gastos.forEach((g) => {
+  ingresosCajaTodos.forEach((i) => {
+    const row = asegurarMes(obtenerClaveMes(i));
+    row.ingresosCaja += parseFloat(i.monto) || 0;
+    row.cantidadIngresosCaja += 1;
+  });
+
+  gastosRealesTodos.forEach((g) => {
     const row = asegurarMes(obtenerClaveMes(g));
     row.gastos += parseFloat(g.monto) || 0;
     row.cantidadGastos += 1;
@@ -192,15 +228,18 @@ export const calcularResumenContable = ({ ventas = [], gastos = [], periodo = 't
   const resumenMensual = Array.from(mapaMeses.values())
     .map((m) => ({
       ...m,
-      saldoCajaMes: m.aporteCaja30 - m.gastos,
+      saldoCajaMes: m.aporteCaja30 + m.ingresosCaja - m.gastos,
     }))
     .sort((a, b) => b.clave.localeCompare(a.clave));
 
   return {
     ventasFiltradas,
     gastosFiltrados,
+    ingresosCajaFiltrados,
     totalFacturado,
     aporteCaja30,
+    totalIngresosCaja,
+    ingresosCajaHistorico,
     totalSocio1,
     totalSocio2,
     totalGastos,

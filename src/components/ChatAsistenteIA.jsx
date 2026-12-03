@@ -80,7 +80,7 @@ function construirContextoCalculadora({ form, ultimoResultado, config, proyectos
   const resumenContable = calcularResumenContable({ ventas, gastos, periodo: 'todos' });
   lineas.push(
     '',
-    `Resumen histórico del panel: ${proyectos?.length || 0} proyectos guardados, ${ventas?.length || 0} ventas registradas (${formatoARS(resumenContable.totalFacturado)}), ${gastos?.length || 0} gastos del taller (${formatoARS(resumenContable.totalGastos)}), saldo real en Caja PixelCraft: ${formatoARS(resumenContable.saldoCajaHistorico)}.`
+    `Resumen histórico del panel: ${proyectos?.length || 0} proyectos guardados, ${ventas?.length || 0} ventas registradas (${formatoARS(resumenContable.totalFacturado)}), ${resumenContable.gastosFiltrados.length} gastos del taller (${formatoARS(resumenContable.totalGastos)})${resumenContable.totalIngresosCaja > 0 ? `, ${resumenContable.ingresosCajaFiltrados.length} ingresos directos a caja (${formatoARS(resumenContable.totalIngresosCaja)})` : ''}, saldo real en Caja PixelCraft: ${formatoARS(resumenContable.saldoCajaHistorico)}.`
   );
 
   return lineas.join('\n');
