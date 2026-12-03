@@ -27,6 +27,15 @@ const PRESETS_MARGEN = [
   { mult: '×5', pct: 400, ref: 'Llaveros / piezas chicas' },
 ];
 
+const PRESETS_MARGEN_CARTELERIA = [
+  { mult: '×1.6', pct: 60, ref: 'Competitivo / reventa B2B' },
+  { mult: '×1.8', pct: 80, ref: 'Estándar comercial' },
+  { mult: '×2', pct: 100, ref: 'Estándar taller cartelería' },
+  { mult: '×2.3', pct: 130, ref: 'Diseño complejo / detalle' },
+  { mult: '×2.5', pct: 150, ref: 'Premium / entrega rápida' },
+  { mult: '×3', pct: 200, ref: 'A medida / alta complejidad' },
+];
+
 function CalculadoraForm({
   form,
   setForm,
@@ -110,12 +119,17 @@ function CalculadoraForm({
     });
   }, [form, config, impConfig]);
 
+  const esCarteleria = form.tipoProyecto === 'carteleria_led';
+  const margenSobreTodoCarteleria = esCarteleria && form.margenSobreTodoCarteleria !== false;
+  const presetsActivos = esCarteleria && margenSobreTodoCarteleria ? PRESETS_MARGEN_CARTELERIA : PRESETS_MARGEN;
+
   const tieneDatosPieza =
     Number(form.pesoTotal) > 0 ||
     Number(form.tiempoHoras) > 0 ||
     Number(form.tiempoMinutos) > 0 ||
     Number(form.insumosExternos) > 0 ||
-    Number(form.manoObra) > 0;
+    Number(form.manoObra) > 0 ||
+    (esCarteleria && (Number(form.cantidadSoldaduras) > 0 || Number(form.cantidadUniones3D) > 0 || Number(form.costoInstalacionEnvio) > 0));
 
   const precioContado = tieneDatosPieza
     ? redondearPrecioCliente(resultadoVivo.precioVenta)
@@ -259,6 +273,52 @@ function CalculadoraForm({
       <div className="row g-3 align-items-start">
         {/* ================= COLUMNA IZQUIERDA: INPUTS ESENCIALES ================= */}
         <div className="col-lg-7 d-flex flex-column gap-3">
+          {/* SELECTOR DE MODO: IMPRESIÓN 3D vs CARTELERÍA */}
+          <div className="pc-mode-switch">
+            <button
+              type="button"
+              disabled={calculoFinalizado}
+              className={`pc-mode-btn ${!esCarteleria ? 'active' : ''}`}
+              onClick={() => setForm({ ...form, tipoProyecto: 'impresion_3d' })}
+            >
+              🖨️ Impresión 3D
+            </button>
+            <button
+              type="button"
+              disabled={calculoFinalizado}
+              className={`pc-mode-btn ${esCarteleria ? 'active-green' : ''}`}
+              onClick={() =>
+                setForm({
+                  ...form,
+                  tipoProyecto: 'carteleria_led',
+                  subtipoCartel: form.subtipoCartel || 'neon_flex',
+                  margenSobreTodoCarteleria:
+                    form.margenSobreTodoCarteleria !== undefined
+                      ? form.margenSobreTodoCarteleria
+                      : true,
+                  desperdicioInsumosPct:
+                    form.desperdicioInsumosPct !== undefined && form.desperdicioInsumosPct !== ''
+                      ? form.desperdicioInsumosPct
+                      : 10,
+                  recargoExteriorPct:
+                    form.recargoExteriorPct !== undefined && form.recargoExteriorPct !== ''
+                      ? form.recargoExteriorPct
+                      : 25,
+                  tarifaPorSoldadura:
+                    form.tarifaPorSoldadura !== undefined && form.tarifaPorSoldadura !== ''
+                      ? form.tarifaPorSoldadura
+                      : 800,
+                  tarifaPorUnion3D:
+                    form.tarifaPorUnion3D !== undefined && form.tarifaPorUnion3D !== ''
+                      ? form.tarifaPorUnion3D
+                      : 1200,
+                })
+              }
+            >
+              💡 Cartelería (Corpórea / Neón Flex)
+            </button>
+          </div>
+
           {/* Banner de vinculación con LED Studio */}
           {form.tipoProyecto === 'carteleria_led' && form.datosCarteleria && (
             <div className="pc-studio-link-card">
@@ -491,6 +551,263 @@ function CalculadoraForm({
             </div>
           </div>
 
+          {/* TARJETA 2B: VARIABLES DE CARTELERÍA (SOLO EN MODO CARTELERÍA) */}
+          {esCarteleria && (
+            <div className="pc-card pc-card-signage">
+              <div className="pc-card-head">
+                <h6 className="pc-card-title">💡 Variables de Cartelería y Competencia</h6>
+                <div className="pc-pill-row">
+                  <button
+                    type="button"
+                    disabled={calculoFinalizado}
+                    className={`pc-pill-btn py-1 px-2 ${
+                      (form.subtipoCartel || 'neon_flex') === 'neon_flex' ? 'active' : ''
+                    }`}
+                    onClick={() => setForm({ ...form, subtipoCartel: 'neon_flex' })}
+                  >
+                    Neón Flex 3D
+                  </button>
+                  <button
+                    type="button"
+                    disabled={calculoFinalizado}
+                    className={`pc-pill-btn py-1 px-2 ${
+                      form.subtipoCartel === 'corporea' ? 'active' : ''
+                    }`}
+                    onClick={() => setForm({ ...form, subtipoCartel: 'corporea' })}
+                  >
+                    Corpórea LED
+                  </button>
+                </div>
+              </div>
+
+              <div className="pc-card-body d-flex flex-column gap-3">
+                {/* Medidas y métricas de referencia para benchmarking */}
+                <div className="row g-2">
+                  <div className="col-4">
+                    <label className="pc-label">Ancho (cm)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      className="form-control pc-input"
+                      placeholder="Ej: 80"
+                      value={form.anchoCartelCm ?? ''}
+                      onChange={(e) => setForm({ ...form, anchoCartelCm: e.target.value })}
+                      disabled={calculoFinalizado}
+                    />
+                  </div>
+                  <div className="col-4">
+                    <label className="pc-label">Alto (cm)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      className="form-control pc-input"
+                      placeholder="Ej: 40"
+                      value={form.altoCartelCm ?? ''}
+                      onChange={(e) => setForm({ ...form, altoCartelCm: e.target.value })}
+                      disabled={calculoFinalizado}
+                    />
+                  </div>
+                  <div className="col-4">
+                    <label className="pc-label">
+                      {(form.subtipoCartel || 'neon_flex') === 'neon_flex'
+                        ? 'Neón Flex (m)'
+                        : 'Tira LED (m)'}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      className="form-control pc-input"
+                      placeholder="Ej: 3.5"
+                      value={form.metrosLedCartel ?? ''}
+                      onChange={(e) => setForm({ ...form, metrosLedCartel: e.target.value })}
+                      disabled={calculoFinalizado}
+                    />
+                  </div>
+                </div>
+
+                {form.subtipoCartel === 'corporea' && (
+                  <div className="row g-2">
+                    <div className="col-6">
+                      <label className="pc-label">Altura de letra (cm)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        className="form-control pc-input"
+                        placeholder="Ej: 25 (para $/cm)"
+                        value={form.alturaLetraCm ?? ''}
+                        onChange={(e) => setForm({ ...form, alturaLetraCm: e.target.value })}
+                        disabled={calculoFinalizado}
+                      />
+                    </div>
+                    <div className="col-6">
+                      <label className="pc-label">Cantidad de letras / piezas</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        className="form-control pc-input"
+                        placeholder="Ej: 8"
+                        value={form.cantidadLetras ?? ''}
+                        onChange={(e) => setForm({ ...form, cantidadLetras: e.target.value })}
+                        disabled={calculoFinalizado}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Armado parametrizado: Soldaduras + Uniones de cama */}
+                <div className="row g-2">
+                  <div className="col-6 col-sm-3">
+                    <label className="pc-label">Cortes / soldaduras</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="form-control pc-input"
+                      placeholder="0"
+                      value={form.cantidadSoldaduras ?? ''}
+                      onChange={(e) => setForm({ ...form, cantidadSoldaduras: e.target.value })}
+                      disabled={calculoFinalizado}
+                    />
+                  </div>
+                  <div className="col-6 col-sm-3">
+                    <label className="pc-label">$/soldadura</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="100"
+                      className="form-control pc-input"
+                      value={form.tarifaPorSoldadura ?? 800}
+                      onChange={(e) => setForm({ ...form, tarifaPorSoldadura: e.target.value })}
+                      disabled={calculoFinalizado}
+                    />
+                  </div>
+                  <div className="col-6 col-sm-3">
+                    <label className="pc-label">Uniones 3D (cama)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="form-control pc-input"
+                      placeholder="0"
+                      value={form.cantidadUniones3D ?? ''}
+                      onChange={(e) => setForm({ ...form, cantidadUniones3D: e.target.value })}
+                      disabled={calculoFinalizado}
+                    />
+                  </div>
+                  <div className="col-6 col-sm-3">
+                    <label className="pc-label">$/unión 3D</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="100"
+                      className="form-control pc-input"
+                      value={form.tarifaPorUnion3D ?? 1200}
+                      onChange={(e) => setForm({ ...form, tarifaPorUnion3D: e.target.value })}
+                      disabled={calculoFinalizado}
+                    />
+                  </div>
+                </div>
+
+                {/* Merma en insumos + Exterior IP65 */}
+                <div className="row g-3 align-items-center">
+                  <div className="col-sm-6">
+                    <label className="pc-label">Merma en neón / acrílico (%)</label>
+                    <div className="pc-pill-row compact">
+                      {[0, 10, 15].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          disabled={calculoFinalizado}
+                          className={`pc-pill-btn ${
+                            Number(form.desperdicioInsumosPct ?? 10) === pct ? 'active' : ''
+                          }`}
+                          onClick={() => setForm({ ...form, desperdicioInsumosPct: pct })}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="col-sm-6">
+                    <div className="form-check form-switch mb-1">
+                      <input
+                        className="form-check-input"
+                        type="checkbox"
+                        role="switch"
+                        id="chkUsoExterior"
+                        checked={Boolean(form.usoExterior)}
+                        onChange={(e) => setForm({ ...form, usoExterior: e.target.checked })}
+                        disabled={calculoFinalizado}
+                      />
+                      <label
+                        className="form-check-label small text-light fw-semibold"
+                        htmlFor="chkUsoExterior"
+                        style={{ cursor: 'pointer' }}
+                      >
+                        🌧️ Uso Exterior (IP65 / Sellado UV)
+                      </label>
+                    </div>
+                    {form.usoExterior && (
+                      <div className="pc-pill-row compact">
+                        {[20, 25, 35].map((pct) => (
+                          <button
+                            key={pct}
+                            type="button"
+                            disabled={calculoFinalizado}
+                            className={`pc-pill-btn ${
+                              Number(form.recargoExteriorPct ?? 25) === pct ? 'active-amber' : ''
+                            }`}
+                            onClick={() => setForm({ ...form, recargoExteriorPct: pct })}
+                          >
+                            +{pct}%
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Instalación / Envío aparte del margen + IVA opcional */}
+                <div className="row g-3">
+                  <div className="col-sm-6">
+                    <label className="pc-label">Instalación / Envío / Plantilla 1:1 ($)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="form-control pc-input"
+                      placeholder="Se suma al final sin margen"
+                      value={form.costoInstalacionEnvio ?? ''}
+                      onChange={(e) => setForm({ ...form, costoInstalacionEnvio: e.target.value })}
+                      disabled={calculoFinalizado}
+                    />
+                  </div>
+                  <div className="col-sm-6">
+                    <label className="pc-label">Impuestos / Facturación (%)</label>
+                    <div className="pc-pill-row compact">
+                      {[0, 10.5, 21].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          disabled={calculoFinalizado}
+                          className={`pc-pill-btn ${
+                            Number(form.impuestosPct ?? 0) === pct ? 'active' : ''
+                          }`}
+                          onClick={() => setForm({ ...form, impuestosPct: pct })}
+                        >
+                          {pct === 0 ? '0%' : `+${pct}%`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* ACORDEONES OPCIONALES (CERRADOS POR DEFECTO PARA MINIMALISMO) */}
           <div className="pc-card">
             <button
@@ -684,8 +1001,34 @@ function CalculadoraForm({
             </div>
 
             <div className="pc-card-body d-flex flex-column gap-3">
+              {esCarteleria && (
+                <div>
+                  <label className="pc-label">Base sobre la que aplica el margen</label>
+                  <div className="pc-pill-row" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <button
+                      type="button"
+                      disabled={calculoFinalizado}
+                      className={`pc-pill-btn ${margenSobreTodoCarteleria ? 'active' : ''}`}
+                      onClick={() => setForm({ ...form, margenSobreTodoCarteleria: true })}
+                      title="Aplica el margen a todo el costo de fabricación (3D + insumos + armado + exterior), igual que la competencia de cartelería"
+                    >
+                      Todo el cartel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={calculoFinalizado}
+                      className={`pc-pill-btn ${!margenSobreTodoCarteleria ? 'active-amber' : ''}`}
+                      onClick={() => setForm({ ...form, margenSobreTodoCarteleria: false })}
+                      title="Aplica el margen solo sobre la impresión 3D (modo tradicional Cost Lab)"
+                    >
+                      Solo impresión 3D
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="pc-mult-grid">
-                {PRESETS_MARGEN.map((p) => {
+                {presetsActivos.map((p) => {
                   const activo = margenNum === p.pct;
                   return (
                     <button
@@ -704,7 +1047,7 @@ function CalculadoraForm({
               </div>
 
               <div className="row g-2 align-items-end">
-                <div className="col-6">
+                <div className={margenSobreTodoCarteleria ? 'col-12' : 'col-6'}>
                   <label className="pc-label">Margen personalizado (%)</label>
                   <input
                     type="number"
@@ -714,33 +1057,40 @@ function CalculadoraForm({
                     onChange={(e) => setForm({ ...form, margenGanancia: e.target.value })}
                     disabled={calculoFinalizado}
                   />
+                  {margenSobreTodoCarteleria && (
+                    <div className="pc-hint">
+                      Se aplica sobre 3D + insumos con merma + armado/soldaduras{form.usoExterior ? ' + sellado IP65' : ''}.
+                    </div>
+                  )}
                 </div>
-                <div className="col-6">
-                  <label className="pc-label">Recargo en extras</label>
-                  <div className="pc-pill-row compact">
-                    {[0, 20, 30].map((pct) => (
-                      <button
-                        key={pct}
-                        type="button"
-                        disabled={calculoFinalizado}
-                        className={`pc-pill-btn ${recargoExtrasNum === pct ? 'active-amber' : ''}`}
-                        onClick={() => setForm({ ...form, recargoExtrasPct: pct })}
-                        title={
-                          pct === 0
-                            ? 'Insumos externos al costo puro'
-                            : `Suma +${pct}% a los insumos extras por gestión/flete`
-                        }
-                      >
-                        {pct === 0 ? '0%' : `+${pct}%`}
-                      </button>
-                    ))}
+                {!margenSobreTodoCarteleria && (
+                  <div className="col-6">
+                    <label className="pc-label">Recargo en extras</label>
+                    <div className="pc-pill-row compact">
+                      {[0, 20, 30].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          disabled={calculoFinalizado}
+                          className={`pc-pill-btn ${recargoExtrasNum === pct ? 'active-amber' : ''}`}
+                          onClick={() => setForm({ ...form, recargoExtrasPct: pct })}
+                          title={
+                            pct === 0
+                              ? 'Insumos externos al costo puro'
+                              : `Suma +${pct}% a los insumos extras por gestión/flete`
+                          }
+                        >
+                          {pct === 0 ? '0%' : `+${pct}%`}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
               {mostrarReferencias && (
                 <div className="pc-ref-box">
-                  {PRESETS_MARGEN.map((p) => (
+                  {presetsActivos.map((p) => (
                     <div key={p.pct} className="pc-ref-row">
                       <span>
                         <strong>{p.mult}</strong> ({p.pct}%)
@@ -780,17 +1130,56 @@ function CalculadoraForm({
               {Number(form.insumosExternos) > 0 && (
                 <div className="pc-res-row">
                   <span>
-                    Insumos extras{recargoExtrasNum > 0 ? ` (+${recargoExtrasNum}%)` : ' (al costo)'}
+                    Insumos extras
+                    {resultadoVivo.detalle?.desperdicioInsumosPct > 0
+                      ? ` (+${resultadoVivo.detalle.desperdicioInsumosPct}% merma)`
+                      : !margenSobreTodoCarteleria && recargoExtrasNum > 0
+                      ? ` (+${recargoExtrasNum}%)`
+                      : ''}
                   </span>
                   <span className="font-mono text-warning">
                     {formatoExacto(resultadoVivo.detalle?.extrasConRecargo)}
                   </span>
                 </div>
               )}
-              {Number(form.manoObra) > 0 && (
+              {(resultadoVivo.detalle?.manoObra || 0) > 0 && (
                 <div className="pc-res-row">
-                  <span>Mano de obra (neta)</span>
+                  <span>
+                    Mano de obra
+                    {resultadoVivo.detalle?.cantidadSoldaduras > 0 ||
+                    resultadoVivo.detalle?.cantidadUniones3D > 0
+                      ? ` (${[
+                          resultadoVivo.detalle.manoObraBase > 0 ? 'base' : null,
+                          resultadoVivo.detalle.cantidadSoldaduras > 0
+                            ? `${resultadoVivo.detalle.cantidadSoldaduras} sold.`
+                            : null,
+                          resultadoVivo.detalle.cantidadUniones3D > 0
+                            ? `${resultadoVivo.detalle.cantidadUniones3D} un.`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' + ')})`
+                      : margenSobreTodoCarteleria
+                      ? ' (armado)'
+                      : ' (neta)'}
+                  </span>
                   <span className="font-mono">{formatoExacto(resultadoVivo.detalle?.manoObra)}</span>
+                </div>
+              )}
+              {(resultadoVivo.detalle?.costoSelladoExterior || 0) > 0 && (
+                <div className="pc-res-row text-warning">
+                  <span>Sellado exterior IP65 (+{resultadoVivo.detalle.recargoExteriorPct}%)</span>
+                  <span className="font-mono">
+                    {formatoExacto(resultadoVivo.detalle.costoSelladoExterior)}
+                  </span>
+                </div>
+              )}
+              {(resultadoVivo.detalle?.costoInstalacionEnvio || 0) > 0 && (
+                <div className="pc-res-row">
+                  <span>Instalación / Envío (sin margen)</span>
+                  <span className="font-mono">
+                    {formatoExacto(resultadoVivo.detalle.costoInstalacionEnvio)}
+                  </span>
                 </div>
               )}
 
@@ -801,7 +1190,10 @@ function CalculadoraForm({
                 <span className="font-mono">{formatoExacto(resultadoVivo.costoProduccion)}</span>
               </div>
               <div className="pc-res-row text-info fw-semibold">
-                <span>Ganancia neta ({resultadoVivo.margenUsado}%)</span>
+                <span>
+                  Ganancia neta ({resultadoVivo.margenUsado}%
+                  {margenSobreTodoCarteleria ? ' total' : ''})
+                </span>
                 <span className="font-mono">
                   {formatoExacto(resultadoVivo.gananciaNeta)}
                 </span>
@@ -810,6 +1202,12 @@ function CalculadoraForm({
                 <div className="pc-res-row text-warning">
                   <span>Descuento aplicado (-{form.descuento}%)</span>
                   <span className="font-mono">-{formatoExacto(resultadoVivo.montoDescuento)}</span>
+                </div>
+              )}
+              {resultadoVivo.montoImpuestos > 0 && (
+                <div className="pc-res-row">
+                  <span>Impuestos / Facturación (+{resultadoVivo.impuestosPct}%)</span>
+                  <span className="font-mono">+{formatoExacto(resultadoVivo.montoImpuestos)}</span>
                 </div>
               )}
 
@@ -837,6 +1235,66 @@ function CalculadoraForm({
                   <div className="pc-price-value font-mono">{formatoARS(precioML)}</div>
                 </div>
               </div>
+
+              {/* TERMÓMETRO VS COMPETENCIA (SOLO CARTELERÍA) */}
+              {esCarteleria && tieneDatosPieza && resultadoVivo.indicadoresMercado && (
+                <div className="pc-benchmark-box mt-1">
+                  <div className="pc-benchmark-head">
+                    <span>📊 Termómetro vs. Competencia</span>
+                    <span
+                      className={`pc-benchmark-margin ${
+                        resultadoVivo.indicadoresMercado.margenRealSobreTotalPct < 35
+                          ? 'low'
+                          : resultadoVivo.indicadoresMercado.margenRealSobreTotalPct < 75
+                          ? 'mid'
+                          : 'high'
+                      }`}
+                    >
+                      Margen real: {resultadoVivo.indicadoresMercado.margenRealSobreTotalPct.toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="pc-benchmark-grid">
+                    {resultadoVivo.indicadoresMercado.precioPorMetroLed !== null && (
+                      <div className="pc-bench-item">
+                        <span>Por metro LED/Neón</span>
+                        <strong className="font-mono">
+                          {formatoARS(resultadoVivo.indicadoresMercado.precioPorMetroLed)}/m
+                        </strong>
+                      </div>
+                    )}
+                    {resultadoVivo.indicadoresMercado.precioPorM2 !== null && (
+                      <div className="pc-bench-item">
+                        <span>Por superficie (m²)</span>
+                        <strong className="font-mono">
+                          {formatoARS(resultadoVivo.indicadoresMercado.precioPorM2)}/m²
+                        </strong>
+                      </div>
+                    )}
+                    {resultadoVivo.indicadoresMercado.precioPorLetra !== null && (
+                      <div className="pc-bench-item">
+                        <span>Por letra / pieza</span>
+                        <strong className="font-mono">
+                          {formatoARS(resultadoVivo.indicadoresMercado.precioPorLetra)}
+                        </strong>
+                      </div>
+                    )}
+                    {resultadoVivo.indicadoresMercado.precioPorCmAltura !== null && (
+                      <div className="pc-bench-item">
+                        <span>Por cm de altura</span>
+                        <strong className="font-mono">
+                          {formatoARS(resultadoVivo.indicadoresMercado.precioPorCmAltura)}/cm
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+                  {resultadoVivo.indicadoresMercado.precioPorMetroLed === null &&
+                    resultadoVivo.indicadoresMercado.precioPorM2 === null && (
+                      <div className="pc-hint mt-1">
+                        Cargá ancho/alto o metros de neón para ver ratios de mercado ($/m y $/m²).
+                      </div>
+                    )}
+                </div>
+              )}
 
               {/* ACCIONES */}
               <div className="d-flex flex-column gap-2 mt-2">

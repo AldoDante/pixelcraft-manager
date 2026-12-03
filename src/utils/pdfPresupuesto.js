@@ -440,8 +440,23 @@ export function generarTextoPresupuestoDirecto({
     `- Fabricación aditiva en ${material} con control de calidad y terminación prolija.`,
   ];
 
-  if (form?.tipoProyecto === 'carteleria_led' && form?.datosCarteleria) {
-    lineas.push(`- Cartelería corpórea LED diseñada a medida con estructura lista para iluminación 12V.`);
+  if (form?.tipoProyecto === 'carteleria_led') {
+    const esNeon = form?.subtipoCartel === 'neon_flex' || form?.datosCarteleria?.mode === 'neon';
+    const medidas =
+      Number(form?.anchoCartelCm) > 0 && Number(form?.altoCartelCm) > 0
+        ? ` (${Math.round(Number(form.anchoCartelCm))}×${Math.round(Number(form.altoCartelCm))} cm)`
+        : '';
+    const usoTexto = form?.usoExterior
+      ? 'Apto exterior con sellado IP65 / protección UV.'
+      : 'Apto uso interior.';
+    lineas.push(
+      esNeon
+        ? `- Cartelería Neón Flex con estructura impresa en 3D a medida${medidas}, lista para conectar a 12V. ${usoTexto}`
+        : `- Cartelería corpórea LED diseñada a medida${medidas} con estructura lista para iluminación 12V. ${usoTexto}`
+    );
+    if (Number(form?.costoInstalacionEnvio) > 0) {
+      lineas.push(`- Incluye logística / instalación / plantilla de montaje según lo acordado.`);
+    }
   }
   if (extras) {
     lineas.push(`- Incluye adicionales: ${extras}.`);

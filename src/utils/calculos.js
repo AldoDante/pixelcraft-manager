@@ -50,8 +50,14 @@ export const PERFILES_IMPRESORAS = {
 export const VALORES_DEFECTO = {
   costoKWh: 425,       // Calculado con boleta real de EJESA (Jujuy)
   margenGanancia: 100, // 100% sugerido (libre)
-  recargoExtrasPct: 0, // 0% por defecto (opcional +20% / +30% sobre insumos externos)
-  comisionCanalPct: 25 // Recargo estimado para canal MercadoLibre / Tarjeta MP
+  recargoExtrasPct: 0, // 0% por defecto (opcional +20% / +30% sobre insumos externos en impresión 3D)
+  comisionCanalPct: 25, // Recargo estimado para canal MercadoLibre / Tarjeta MP
+  // Defaults para Modo Cartelería (Corpórea / Neón Flex 3D)
+  desperdicioInsumosPct: 10, // Merma en neón flex, acrílico y cortes
+  recargoExteriorPct: 25,    // Sellado IP65, silicona neutra y protección UV
+  tarifaPorSoldadura: 800,   // Costo mano de obra por corte/soldadura de tramo neón/LED
+  tarifaPorUnion3D: 1200,    // Costo mano de obra por pegado/alineado de piezas partidas (guillotina)
+  impuestosPct: 0,           // IVA / facturación opcional
 };
 
 // Redondea el precio final para el cliente hacia arriba al múltiplo de $100 (ej: 5177 -> 5200)
@@ -62,6 +68,8 @@ export const redondearPrecioCliente = (valor) => {
 };
 
 export const calcularPresupuestoFinal = (datos) => {
+  const esCarteleria = datos.tipoProyecto === "carteleria_led";
+
   // 0. Obtener perfil de la impresora seleccionada
   const impresora = PERFILES_IMPRESORAS[datos.impresoraId] || PERFILES_IMPRESORAS["kobra-combo"];
   const pMaterial = (impresora.consumos && impresora.consumos[datos.material]) || 110;
@@ -96,35 +104,93 @@ export const calcularPresupuestoFinal = (datos) => {
   const costoServiceHora = costoService / 500;
   const costoDesgasteYService = tImp * (costoAmortizacionHora + costoServiceHora);
 
-  // 4. Insumos Extras (LEDs, cables, pegamento, tornillería) + recargo opcional y Mano de Obra
-  const costoExtras = parseFloat(datos.insumosExternos) || 0;
+  // 4. Insumos Extras (LEDs/Neón, acrílico, fuente, cables, dimmer, corte láser)
+  const costoExtras = Math.max(0, parseFloat(datos.insumosExternos) || 0);
+  const desperdicioInsumosPct = esCarteleria
+    ? (datos.desperdicioInsumosPct !== undefined && datos.desperdicioInsumosPct !== ""
+        ? Math.max(0, parseFloat(datos.desperdicioInsumosPct) || 0)
+        : VALORES_DEFECTO.desperdicioInsumosPct)
+    : 0;
+  const costoMermaInsumos = costoExtras * (desperdicioInsumosPct / 100);
+  const costoExtrasConMerma = costoExtras + costoMermaInsumos;
+
   const recargoExtrasPct =
     datos.recargoExtrasPct !== undefined && datos.recargoExtrasPct !== ""
       ? Math.max(0, parseFloat(datos.recargoExtrasPct) || 0)
       : VALORES_DEFECTO.recargoExtrasPct;
-  const recargoExtrasMonto = costoExtras * (recargoExtrasPct / 100);
-  const costoManoObra = parseFloat(datos.manoObra) || 0;
 
-  // 5. Costo Base de Producción (Lo que lleva margen de ganancia: material, luz y desgaste)
-  const costoBaseConMargen = costoMat + costoEnergia + costoDesgasteYService;
+  // 4B. Mano de Obra (base + desglose opcional de cortes/soldaduras y uniones 3D en cartelería)
+  const costoManoObraBase = Math.max(0, parseFloat(datos.manoObra) || 0);
+  const cantidadSoldaduras = esCarteleria ? Math.max(0, parseInt(datos.cantidadSoldaduras, 10) || 0) : 0;
+  const tarifaPorSoldadura = esCarteleria
+    ? (datos.tarifaPorSoldadura !== undefined && datos.tarifaPorSoldadura !== ""
+        ? Math.max(0, parseFloat(datos.tarifaPorSoldadura) || 0)
+        : VALORES_DEFECTO.tarifaPorSoldadura)
+    : 0;
+  const costoSoldaduras = cantidadSoldaduras * tarifaPorSoldadura;
 
-  // 6. Costo de Producción Total (Costo real puro sin recargos)
-  const costoProduccionTotal = costoBaseConMargen + costoExtras + costoManoObra;
+  const cantidadUniones3D = esCarteleria ? Math.max(0, parseInt(datos.cantidadUniones3D, 10) || 0) : 0;
+  const tarifaPorUnion3D = esCarteleria
+    ? (datos.tarifaPorUnion3D !== undefined && datos.tarifaPorUnion3D !== ""
+        ? Math.max(0, parseFloat(datos.tarifaPorUnion3D) || 0)
+        : VALORES_DEFECTO.tarifaPorUnion3D)
+    : 0;
+  const costoUniones3D = cantidadUniones3D * tarifaPorUnion3D;
 
-  // 7. Ganancia Neta Libre (ej. 100% = x2, 150% = x2.5, 200% = x3) + recargo opcional sobre extras
+  const costoManoObraTotal = costoManoObraBase + costoSoldaduras + costoUniones3D;
+
+  // 5. Costo Base de Impresión 3D
+  const costoBaseImpresion = costoMat + costoEnergia + costoDesgasteYService;
+
+  // 5B. Recargo de intemperie / exterior IP65 (solo cartelería exterior)
+  const usoExterior = esCarteleria && Boolean(datos.usoExterior);
+  const recargoExteriorPct = usoExterior
+    ? (datos.recargoExteriorPct !== undefined && datos.recargoExteriorPct !== ""
+        ? Math.max(0, parseFloat(datos.recargoExteriorPct) || 0)
+        : VALORES_DEFECTO.recargoExteriorPct)
+    : 0;
+  const subtotalFabricacionAntesExt = costoBaseImpresion + costoExtrasConMerma + costoManoObraTotal;
+  const costoSelladoExterior = usoExterior ? subtotalFabricacionAntesExt * (recargoExteriorPct / 100) : 0;
+
+  // 5C. Instalación / Envío / Plantilla 1:1 (se suma fuera del margen de fabricación para no inflarlo)
+  const costoInstalacionEnvio = esCarteleria ? Math.max(0, parseFloat(datos.costoInstalacionEnvio) || 0) : 0;
+
+  // 6. Costo de Producción Total y Ganancia según modo
+  // En modo Cartelería (por defecto), el margen aplica sobre toda la fabricación (3D + insumos + armado + IP65),
+  // igualando la estructura de precios de talleres de cartelería y evitando sub-cotizar cuando el LED/acrílico domina el costo.
+  const margenSobreTodo = esCarteleria && datos.margenSobreTodoCarteleria !== false;
   const margen = datos.margenGanancia !== undefined && datos.margenGanancia !== "" 
     ? parseFloat(datos.margenGanancia) 
     : VALORES_DEFECTO.margenGanancia;
-  const gananciaImpresion = costoBaseConMargen * (margen / 100);
-  const gananciaNeta = gananciaImpresion + recargoExtrasMonto;
 
-  // 8. Precio de Venta Base
-  const precioVentaBase = costoProduccionTotal + gananciaNeta;
+  const costoFabricacion = subtotalFabricacionAntesExt + costoSelladoExterior;
+  const costoProduccionTotal = costoFabricacion + costoInstalacionEnvio;
 
-  // 9. Descuento
+  let recargoExtrasMonto = 0;
+  let gananciaNeta = 0;
+
+  if (margenSobreTodo) {
+    gananciaNeta = costoFabricacion * (margen / 100);
+  } else {
+    recargoExtrasMonto = costoExtras * (recargoExtrasPct / 100);
+    const gananciaImpresion = costoBaseImpresion * (margen / 100);
+    gananciaNeta = gananciaImpresion + recargoExtrasMonto;
+  }
+
+  // 7. Precio de Venta Base (fabricación + ganancia + instalación/envío aparte)
+  const precioVentaBase = costoFabricacion + gananciaNeta + costoInstalacionEnvio;
+
+  // 8. Descuento
   const porcentajeDescuento = (parseFloat(datos.descuento) || 0) / 100;
   const montoDescuento = precioVentaBase * porcentajeDescuento;
-  const precioVentaFinal = precioVentaBase - montoDescuento;
+  const subtotalConDescuento = precioVentaBase - montoDescuento;
+
+  // 9. Impuestos / Facturación opcional (IVA, IIBB, etc.)
+  const impuestosPct = esCarteleria && datos.impuestosPct !== undefined && datos.impuestosPct !== ""
+    ? Math.max(0, parseFloat(datos.impuestosPct) || 0)
+    : 0;
+  const montoImpuestos = subtotalConDescuento * (impuestosPct / 100);
+  const precioVentaFinal = subtotalConDescuento + montoImpuestos;
 
   // 10. Precios por Canal (Contado/Transferencia vs MercadoLibre/Tarjeta MP)
   const comisionCanalPct =
@@ -134,23 +200,62 @@ export const calcularPresupuestoFinal = (datos) => {
   const precioContadoRedondeado = redondearPrecioCliente(precioVentaFinal);
   const precioCanalMP = redondearPrecioCliente(precioVentaFinal * (1 + comisionCanalPct / 100));
 
+  // 11. Termómetro de mercado (ratios comparables contra competidores de cartelería)
+  const anchoCm = Math.max(0, parseFloat(datos.anchoCartelCm) || Number(datos.datosCarteleria?.widthCm) || 0);
+  const altoCm = Math.max(0, parseFloat(datos.altoCartelCm) || Number(datos.datosCarteleria?.heightCm) || 0);
+  const areaM2 = anchoCm > 0 && altoCm > 0
+    ? (anchoCm * altoCm) / 10000
+    : Math.max(0, Number(datos.datosCarteleria?.commercialAreaM2) || 0);
+  const metrosLedRef = Math.max(
+    0,
+    parseFloat(datos.metrosLedCartel) || Number(datos.datosCarteleria?.ledToPurchaseMeters) || 0
+  );
+  const alturaLetraCm = Math.max(0, parseFloat(datos.alturaLetraCm) || 0);
+  const cantidadLetras = Math.max(0, parseInt(datos.cantidadLetras, 10) || 0);
+
+  const precioSoloCartel = Math.max(0, subtotalConDescuento - costoInstalacionEnvio);
+  const gananciaNetaFinal = Math.max(0, subtotalConDescuento - costoProduccionTotal);
+  const margenRealSobreTotalPct = costoProduccionTotal > 0
+    ? (gananciaNetaFinal / costoProduccionTotal) * 100
+    : 0;
+
+  const indicadoresMercado = {
+    areaM2,
+    metrosLedRef,
+    precioSoloCartel,
+    precioPorMetroLed: metrosLedRef > 0 ? precioSoloCartel / metrosLedRef : null,
+    precioPorM2: areaM2 > 0 ? precioSoloCartel / areaM2 : null,
+    precioPorLetra: cantidadLetras > 0 ? precioSoloCartel / cantidadLetras : null,
+    precioPorCmAltura:
+      alturaLetraCm > 0
+        ? (cantidadLetras > 0 ? precioSoloCartel / cantidadLetras : precioSoloCartel) / alturaLetraCm
+        : null,
+    margenRealSobreTotalPct,
+  };
+
   return {
     id: Date.now(),
     nombre: datos.nombreProyecto || "Sin Nombre",
     impresoraId: impresora.id,
     impresoraNombre: impresora.nombre,
+    esCarteleria,
+    margenSobreTodo,
     costoProduccion: costoProduccionTotal,
-    costoBaseImpresion: costoBaseConMargen,
+    costoFabricacion,
+    costoBaseImpresion,
     precioOriginal: precioVentaBase,
     precioVenta: precioVentaFinal,
     precioContadoRedondeado,
     precioCanalMP,
     comisionCanalPct,
     montoDescuento: montoDescuento,
+    impuestosPct,
+    montoImpuestos,
     margenUsado: margen,
-    recargoExtrasPct,
+    recargoExtrasPct: margenSobreTodo ? 0 : recargoExtrasPct,
     recargoExtrasMonto,
-    gananciaNeta: Math.max(0, precioVentaFinal - costoProduccionTotal),
+    gananciaNeta: gananciaNetaFinal,
+    indicadoresMercado,
     detalle: {
       luz: costoEnergia,
       kwhConsumidos: energiaKWh,
@@ -158,11 +263,27 @@ export const calcularPresupuestoFinal = (datos) => {
       desgasteYService: costoDesgasteYService,
       costoHoraMaquina: costoAmortizacionHora + costoServiceHora,
       extras: costoExtras,
-      extrasConRecargo: costoExtras + recargoExtrasMonto,
-      recargoExtrasPct,
+      desperdicioInsumosPct,
+      mermaInsumos: costoMermaInsumos,
+      extrasConMerma: costoExtrasConMerma,
+      extrasConRecargo: costoExtrasConMerma + recargoExtrasMonto,
+      recargoExtrasPct: margenSobreTodo ? 0 : recargoExtrasPct,
       recargoExtrasMonto,
       notaExtras: datos.detalleExtras || "",
-      manoObra: costoManoObra
+      manoObra: costoManoObraTotal,
+      manoObraBase: costoManoObraBase,
+      cantidadSoldaduras,
+      tarifaPorSoldadura,
+      costoSoldaduras,
+      cantidadUniones3D,
+      tarifaPorUnion3D,
+      costoUniones3D,
+      usoExterior,
+      recargoExteriorPct,
+      costoSelladoExterior,
+      costoInstalacionEnvio,
+      impuestosPct,
+      montoImpuestos,
     }
   };
 };

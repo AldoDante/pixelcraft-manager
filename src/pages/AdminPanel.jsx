@@ -85,7 +85,9 @@ function AdminPanel() {
       const campos = mapearCarteleriaAFormulario({
         nombreProyecto: data.nombreProyecto,
         structureCode: data.structureCode,
+        mode: data.mode,
         metrics: data.metrics,
+        signMeta: data.signMeta || null,
         precios: data.precios || {},
       });
       if (!campos) return;
@@ -203,7 +205,23 @@ function AdminPanel() {
   // === FORMULARIO DE COTIZACIÓN ===
   const [form, setForm] = useState({
     tipoProyecto: "impresion_3d",
+    subtipoCartel: "neon_flex",
     datosCarteleria: null,
+    margenSobreTodoCarteleria: true,
+    desperdicioInsumosPct: 10,
+    anchoCartelCm: "",
+    altoCartelCm: "",
+    metrosLedCartel: "",
+    alturaLetraCm: "",
+    cantidadLetras: "",
+    cantidadSoldaduras: "",
+    tarifaPorSoldadura: 800,
+    cantidadUniones3D: "",
+    tarifaPorUnion3D: 1200,
+    usoExterior: false,
+    recargoExteriorPct: 25,
+    costoInstalacionEnvio: "",
+    impuestosPct: 0,
     clienteNombre: "",
     clienteDireccion: "",
     mediosPago: [...MEDIOS_PAGO_DEFECTO],
@@ -358,7 +376,27 @@ function AdminPanel() {
 
     const formCargado = {
       tipoProyecto: proyecto.tipoProyecto || "impresion_3d",
+      subtipoCartel: proyecto.subtipoCartel || (proyecto.datosCarteleria?.mode === "neon" ? "neon_flex" : "corporea"),
       datosCarteleria: proyecto.datosCarteleria || null,
+      margenSobreTodoCarteleria:
+        proyecto.margenSobreTodoCarteleria !== undefined ? proyecto.margenSobreTodoCarteleria : true,
+      desperdicioInsumosPct:
+        proyecto.desperdicioInsumosPct !== undefined
+          ? proyecto.desperdicioInsumosPct
+          : proyecto.detalle?.desperdicioInsumosPct ?? 10,
+      anchoCartelCm: proyecto.anchoCartelCm ?? proyecto.datosCarteleria?.widthCm ?? "",
+      altoCartelCm: proyecto.altoCartelCm ?? proyecto.datosCarteleria?.heightCm ?? "",
+      metrosLedCartel: proyecto.metrosLedCartel ?? proyecto.datosCarteleria?.ledToPurchaseMeters ?? "",
+      alturaLetraCm: proyecto.alturaLetraCm ?? "",
+      cantidadLetras: proyecto.cantidadLetras ?? "",
+      cantidadSoldaduras: proyecto.cantidadSoldaduras ?? proyecto.detalle?.cantidadSoldaduras ?? "",
+      tarifaPorSoldadura: proyecto.tarifaPorSoldadura ?? proyecto.detalle?.tarifaPorSoldadura ?? 800,
+      cantidadUniones3D: proyecto.cantidadUniones3D ?? proyecto.detalle?.cantidadUniones3D ?? "",
+      tarifaPorUnion3D: proyecto.tarifaPorUnion3D ?? proyecto.detalle?.tarifaPorUnion3D ?? 1200,
+      usoExterior: Boolean(proyecto.usoExterior ?? proyecto.detalle?.usoExterior),
+      recargoExteriorPct: proyecto.recargoExteriorPct ?? proyecto.detalle?.recargoExteriorPct ?? 25,
+      costoInstalacionEnvio: proyecto.costoInstalacionEnvio ?? proyecto.detalle?.costoInstalacionEnvio ?? "",
+      impuestosPct: proyecto.impuestosPct ?? proyecto.detalle?.impuestosPct ?? 0,
       clienteNombre: proyecto.clienteNombre || "",
       clienteDireccion: proyecto.clienteDireccion || "",
       mediosPago: Array.isArray(proyecto.mediosPago) ? proyecto.mediosPago : [...MEDIOS_PAGO_DEFECTO],
@@ -378,7 +416,7 @@ function AdminPanel() {
       descuento: proyecto.descuento || "",
       insumosExternos: proyecto.insumosExternos || proyecto.detalle?.extras || "",
       detalleExtras: proyecto.detalleExtras || proyecto.detalle?.notaExtras || "",
-      manoObra: proyecto.manoObra || proyecto.detalle?.manoObra || "",
+      manoObra: proyecto.manoObra || proyecto.detalle?.manoObraBase || proyecto.detalle?.manoObra || "",
       publicarCatalogo: proyecto.publicarCatalogo || false,
       descripcion: proyecto.descripcion || "",
       imagenUrl: proyecto.imagenUrl || "",
@@ -408,7 +446,23 @@ function AdminPanel() {
     setCalculoFinalizado(false);
     setForm({
       tipoProyecto: "impresion_3d",
+      subtipoCartel: "neon_flex",
       datosCarteleria: null,
+      margenSobreTodoCarteleria: true,
+      desperdicioInsumosPct: 10,
+      anchoCartelCm: "",
+      altoCartelCm: "",
+      metrosLedCartel: "",
+      alturaLetraCm: "",
+      cantidadLetras: "",
+      cantidadSoldaduras: "",
+      tarifaPorSoldadura: 800,
+      cantidadUniones3D: "",
+      tarifaPorUnion3D: 1200,
+      usoExterior: false,
+      recargoExteriorPct: 25,
+      costoInstalacionEnvio: "",
+      impuestosPct: 0,
       clienteNombre: "",
       clienteDireccion: "",
       mediosPago: [...MEDIOS_PAGO_DEFECTO],
@@ -441,7 +495,23 @@ function AdminPanel() {
     setForm(prev => ({
       ...prev,
       tipoProyecto: "impresion_3d",
+      subtipoCartel: "neon_flex",
       datosCarteleria: null,
+      margenSobreTodoCarteleria: true,
+      desperdicioInsumosPct: 10,
+      anchoCartelCm: "",
+      altoCartelCm: "",
+      metrosLedCartel: "",
+      alturaLetraCm: "",
+      cantidadLetras: "",
+      cantidadSoldaduras: "",
+      tarifaPorSoldadura: 800,
+      cantidadUniones3D: "",
+      tarifaPorUnion3D: 1200,
+      usoExterior: false,
+      recargoExteriorPct: 25,
+      costoInstalacionEnvio: "",
+      impuestosPct: 0,
       clienteNombre: "",
       clienteDireccion: "",
       nombreProyecto: "",
@@ -472,8 +542,22 @@ function AdminPanel() {
 
   const handleCalcular = async (e) => {
     e.preventDefault();
-    if (!form.nombreProyecto || form.pesoTotal === "" || form.tiempoHoras === "") {
-      alert("Por favor completa al menos el nombre, los gramos y las horas.");
+    const esCarteleria = form.tipoProyecto === "carteleria_led";
+    const tieneAlgunCostoCartel =
+      Number(form.pesoTotal) > 0 ||
+      Number(form.tiempoHoras) > 0 ||
+      Number(form.tiempoMinutos) > 0 ||
+      Number(form.insumosExternos) > 0 ||
+      Number(form.manoObra) > 0 ||
+      Number(form.cantidadSoldaduras) > 0 ||
+      Number(form.cantidadUniones3D) > 0;
+
+    if (!form.nombreProyecto || (!esCarteleria && (form.pesoTotal === "" || form.tiempoHoras === "")) || (esCarteleria && !tieneAlgunCostoCartel)) {
+      alert(
+        esCarteleria
+          ? "Por favor completa el nombre del cartel y al menos un costo (gramos/horas, insumos o armado)."
+          : "Por favor completa al menos el nombre, los gramos y las horas."
+      );
       return;
     }
 
@@ -499,7 +583,23 @@ function AdminPanel() {
 
     const datosAGuardar = {
       tipoProyecto: form.tipoProyecto || "impresion_3d",
+      subtipoCartel: form.subtipoCartel || "neon_flex",
       datosCarteleria: form.datosCarteleria || null,
+      margenSobreTodoCarteleria: form.margenSobreTodoCarteleria !== false,
+      desperdicioInsumosPct: form.desperdicioInsumosPct ?? 10,
+      anchoCartelCm: form.anchoCartelCm ?? "",
+      altoCartelCm: form.altoCartelCm ?? "",
+      metrosLedCartel: form.metrosLedCartel ?? "",
+      alturaLetraCm: form.alturaLetraCm ?? "",
+      cantidadLetras: form.cantidadLetras ?? "",
+      cantidadSoldaduras: form.cantidadSoldaduras ?? "",
+      tarifaPorSoldadura: form.tarifaPorSoldadura ?? 800,
+      cantidadUniones3D: form.cantidadUniones3D ?? "",
+      tarifaPorUnion3D: form.tarifaPorUnion3D ?? 1200,
+      usoExterior: Boolean(form.usoExterior),
+      recargoExteriorPct: form.recargoExteriorPct ?? 25,
+      costoInstalacionEnvio: form.costoInstalacionEnvio ?? "",
+      impuestosPct: form.impuestosPct ?? 0,
       clienteNombre: form.clienteNombre || "",
       clienteDireccion: form.clienteDireccion || "",
       mediosPago: Array.isArray(form.mediosPago) ? form.mediosPago : [],

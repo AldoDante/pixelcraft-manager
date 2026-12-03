@@ -1382,3 +1382,115 @@
 .pc-mobile-bar-val.amber {
   color: #fbbf24;
 }
+
+/* ===== MODO CARTELERÍA & TERMÓMETRO COMPETENCIA ===== */
+.pc-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 5px;
+  border-radius: 11px;
+  background: #0b101b;
+  border: 1px solid #1d283b;
+}
+
+.pc-mode-btn {
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pc-mode-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.pc-mode-btn.active {
+  background: rgba(0, 212, 255, 0.14);
+  border-color: rgba(0, 212, 255, 0.48);
+  color: #38bdf8;
+}
+
+.pc-mode-btn.active-green {
+  background: rgba(16, 185, 129, 0.15);
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #34d399;
+}
+
+.pc-card-signage {
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+
+.pc-benchmark-box {
+  background: #080c15;
+  border: 1px solid #1e2d44;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.pc-benchmark-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  margin-bottom: 8px;
+}
+
+.pc-benchmark-margin {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 800;
+}
+
+.pc-benchmark-margin.low {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.38);
+}
+
+.pc-benchmark-margin.mid {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+}
+
+.pc-benchmark-margin.high {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.pc-benchmark-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.pc-bench-item {
+  background: #0f1522;
+  border: 1px solid #1a2538;
+  border-radius: 7px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pc-bench-item span {
+  font-size: 0.67rem;
+  color: #94a3b8;
+}
+
+.pc-bench-item strong {
+  font-size: 0.84rem;
+  color: #e2e8f0;
+}
