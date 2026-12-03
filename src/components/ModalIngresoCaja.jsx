@@ -1,29 +1,33 @@
 import React, { useState } from 'react';
 import { db } from '../firebase';
-import { collection, addDoc } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
 import { registrarAuditoria } from '../utils/auditoria';
 import {
   CATEGORIAS_INGRESO_CAJA,
+  obtenerFechaISO,
   obtenerHoyISO,
   formatearFechaARDesdeISO,
 } from '../utils/contabilidad';
 
-function ModalIngresoCaja({ saldoCajaHistorico, nombreEmisor, onClose }) {
+function ModalIngresoCaja({ saldoCajaHistorico, nombreEmisor, ingresoEditar = null, onClose }) {
+  const esEdicion = Boolean(ingresoEditar?.firestoreId);
   const [ingresoForm, setIngresoForm] = useState({
-    fechaISO: obtenerHoyISO(),
-    categoria: CATEGORIAS_INGRESO_CAJA[0].id,
-    descripcion: '',
-    origen: '',
-    monto: '',
-    metodoPago: 'Transferencia',
+    fechaISO: esEdicion ? obtenerFechaISO(ingresoEditar) : obtenerHoyISO(),
+    categoria: ingresoEditar?.categoria || CATEGORIAS_INGRESO_CAJA[0].id,
+    descripcion: ingresoEditar?.descripcion || '',
+    origen: ingresoEditar?.origen || '',
+    monto: ingresoEditar?.monto !== undefined ? String(ingresoEditar.monto) : '',
+    metodoPago: ingresoEditar?.metodoPago || 'Transferencia',
   });
   const [guardando, setGuardando] = useState(false);
 
   const formatoMoneda = (val) =>
     (val || 0).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
 
+  const montoOriginal = esEdicion ? parseFloat(ingresoEditar?.monto) || 0 : 0;
   const montoNumerico = parseFloat(ingresoForm.monto) || 0;
-  const saldoResultante = saldoCajaHistorico + montoNumerico;
+  const saldoBaseAntesDeEsteIngreso = saldoCajaHistorico - montoOriginal;
+  const saldoResultante = saldoBaseAntesDeEsteIngreso + montoNumerico;
 
   const handleGuardarIngreso = async (e) => {
     e.preventDefault();
@@ -34,8 +38,7 @@ function ModalIngresoCaja({ saldoCajaHistorico, nombreEmisor, onClose }) {
 
     setGuardando(true);
     try {
-      const nuevoIngreso = {
-        id: Date.now(),
+      const datosIngreso = {
         tipoMovimiento: 'ingreso_caja',
         fechaISO: ingresoForm.fechaISO || obtenerHoyISO(),
         fecha: formatearFechaARDesdeISO(ingresoForm.fechaISO),
@@ -44,17 +47,35 @@ function ModalIngresoCaja({ saldoCajaHistorico, nombreEmisor, onClose }) {
         origen: ingresoForm.origen.trim(),
         monto: montoNumerico,
         metodoPago: ingresoForm.metodoPago,
-        registradoPor: nombreEmisor || 'PixelCraft 3D',
       };
 
-      await addDoc(collection(db, 'gastos'), nuevoIngreso);
-      registrarAuditoria({
-        modulo: 'ventas',
-        accion: 'ingreso_caja_creado',
-        titulo: `Ingreso a Caja: ${nuevoIngreso.descripcion}`,
-        resumen: `+$${Math.round(nuevoIngreso.monto).toLocaleString('es-AR')} · ${nuevoIngreso.categoria} · ${nuevoIngreso.metodoPago}`,
-        datos: nuevoIngreso,
-      });
+      if (esEdicion) {
+        await updateDoc(doc(db, 'gastos', ingresoEditar.firestoreId), {
+          ...datosIngreso,
+          editadoPor: nombreEmisor || 'PixelCraft 3D',
+        });
+        registrarAuditoria({
+          modulo: 'ventas',
+          accion: 'ingreso_caja_editado',
+          titulo: `Ingreso a Caja editado: ${datosIngreso.descripcion}`,
+          resumen: `+$${Math.round(datosIngreso.monto).toLocaleString('es-AR')} (antes +$${Math.round(montoOriginal).toLocaleString('es-AR')}) · ${datosIngreso.categoria}`,
+          datos: { firestoreId: ingresoEditar.firestoreId, ...datosIngreso },
+        });
+      } else {
+        const nuevoIngreso = {
+          id: Date.now(),
+          ...datosIngreso,
+          registradoPor: nombreEmisor || 'PixelCraft 3D',
+        };
+        await addDoc(collection(db, 'gastos'), nuevoIngreso);
+        registrarAuditoria({
+          modulo: 'ventas',
+          accion: 'ingreso_caja_creado',
+          titulo: `Ingreso a Caja: ${nuevoIngreso.descripcion}`,
+          resumen: `+$${Math.round(nuevoIngreso.monto).toLocaleString('es-AR')} · ${nuevoIngreso.categoria} · ${nuevoIngreso.metodoPago}`,
+          datos: nuevoIngreso,
+        });
+      }
       onClose();
     } catch (err) {
       console.error('Error guardando ingreso a caja:', err);
@@ -83,7 +104,9 @@ function ModalIngresoCaja({ saldoCajaHistorico, nombreEmisor, onClose }) {
               className="modal-title fw-bold"
               style={{ color: '#00ff88', fontSize: '0.85rem', letterSpacing: '0.5px' }}
             >
-              🏦 INGRESAR DINERO A CAJA PIXELCRAFT
+              {esEdicion
+                ? '✏️ EDITAR INGRESO A CAJA PIXELCRAFT'
+                : '🏦 INGRESAR DINERO A CAJA PIXELCRAFT'}
             </h6>
             <button
               type="button"
@@ -196,9 +219,11 @@ function ModalIngresoCaja({ saldoCajaHistorico, nombreEmisor, onClose }) {
                 }}
               >
                 <div className="d-flex justify-content-between mb-1">
-                  <span className="text-muted">🏦 Caja PixelCraft actual:</span>
+                  <span className="text-muted">
+                    {esEdicion ? '🏦 Caja sin este ingreso:' : '🏦 Caja PixelCraft actual:'}
+                  </span>
                   <span className="fw-bold text-warning">
-                    {formatoMoneda(saldoCajaHistorico)}
+                    {formatoMoneda(saldoBaseAntesDeEsteIngreso)}
                   </span>
                 </div>
                 <div className="d-flex justify-content-between mb-1">
@@ -241,7 +266,7 @@ function ModalIngresoCaja({ saldoCajaHistorico, nombreEmisor, onClose }) {
                 className="btn btn-sm fw-bold px-3"
                 style={{ backgroundColor: '#00ff88', color: '#0b0e14' }}
               >
-                {guardando ? 'GUARDANDO...' : 'CONFIRMAR INGRESO'}
+                {guardando ? 'GUARDANDO...' : esEdicion ? 'GUARDAR CAMBIOS' : 'CONFIRMAR INGRESO'}
               </button>
             </div>
           </form>

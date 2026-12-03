@@ -111,19 +111,84 @@ export const listarMesesDisponibles = (ventas = [], gastos = []) => {
     .map((clave) => ({ clave, label: formatearClaveMes(clave) }));
 };
 
+export const obtenerCobradoVenta = (v) => {
+  const total = parseFloat(v.precioTotal) || 0;
+  if (v.montoCobrado !== undefined && v.montoCobrado !== null && v.montoCobrado !== '') {
+    return Math.max(0, Number(v.montoCobrado) || 0);
+  }
+  return total;
+};
+
+export const obtenerSaldoPendienteVenta = (v) => {
+  const total = parseFloat(v.precioTotal) || 0;
+  const cobrado = obtenerCobradoVenta(v);
+  if (v.saldoPendiente !== undefined && v.saldoPendiente !== null && v.saldoPendiente !== '') {
+    return Math.max(0, Number(v.saldoPendiente) || 0);
+  }
+  return Math.max(0, total - cobrado);
+};
+
+/**
+ * Calcula el reparto de una venta según el monto efectivamente cobrado y
+ * el recupero opcional de insumos externos para Caja PixelCraft.
+ * - Primero Caja recupera hasta `recuperoInsumos` (tope: montoCobrado).
+ * - El excedente (`baseRepartible`) se reparte 30% Caja / 35% Aldo / 35% Alejandro.
+ */
+export const calcularRepartoVenta = ({
+  precioTotal = 0,
+  montoCobrado = null,
+  recuperoInsumos = 0,
+} = {}) => {
+  const total = Math.max(0, Number(precioTotal) || 0);
+  const cobrado =
+    montoCobrado !== null && montoCobrado !== undefined && montoCobrado !== ''
+      ? Math.min(total, Math.max(0, Number(montoCobrado) || 0))
+      : total;
+  const saldoPendiente = Math.max(0, total - cobrado);
+  const recuperoSolicitado = Math.max(0, Number(recuperoInsumos) || 0);
+  const recuperoAplicado = Math.min(cobrado, recuperoSolicitado);
+  const baseRepartible = Math.max(0, cobrado - recuperoAplicado);
+
+  const caja30 = baseRepartible * 0.30;
+  const cajaPixelCraft = recuperoAplicado + caja30;
+  const socioA = baseRepartible * 0.35;
+  const socioB = baseRepartible * 0.35;
+  const estadoPago = saldoPendiente > 0.01 ? 'seniado' : 'pagado';
+
+  return {
+    precioTotal: total,
+    montoCobrado: cobrado,
+    saldoPendiente,
+    recuperoInsumos: recuperoSolicitado,
+    recuperoAplicado,
+    baseRepartible,
+    caja30,
+    cajaPixelCraft,
+    socioA,
+    socioB,
+    estadoPago,
+  };
+};
+
 export const obtenerAporteCajaVenta = (v) => {
-  const cobrado = parseFloat(v.precioTotal) || 0;
-  return v.cajaPixelCraft !== undefined ? Number(v.cajaPixelCraft) || 0 : cobrado * 0.30;
+  if (v.cajaPixelCraft !== undefined && v.cajaPixelCraft !== null) {
+    return Number(v.cajaPixelCraft) || 0;
+  }
+  return obtenerCobradoVenta(v) * 0.30;
 };
 
 export const obtenerSocio1Venta = (v) => {
-  const cobrado = parseFloat(v.precioTotal) || 0;
-  return v.socioA !== undefined ? Number(v.socioA) || 0 : cobrado * 0.35;
+  if (v.socioA !== undefined && v.socioA !== null) {
+    return Number(v.socioA) || 0;
+  }
+  return obtenerCobradoVenta(v) * 0.35;
 };
 
 export const obtenerSocio2Venta = (v) => {
-  const cobrado = parseFloat(v.precioTotal) || 0;
-  return v.socioB !== undefined ? Number(v.socioB) || 0 : cobrado * 0.35;
+  if (v.socioB !== undefined && v.socioB !== null) {
+    return Number(v.socioB) || 0;
+  }
+  return obtenerCobradoVenta(v) * 0.35;
 };
 
 export const calcularResumenContable = ({ ventas = [], gastos = [], periodo = 'todos' }) => {
@@ -142,8 +207,24 @@ export const calcularResumenContable = ({ ventas = [], gastos = [], periodo = 't
       ? ingresosCajaTodos
       : ingresosCajaTodos.filter((i) => obtenerClaveMes(i) === periodo);
 
-  // Totales del período seleccionado
-  const totalFacturado = ventasFiltradas.reduce((acc, v) => acc + (parseFloat(v.precioTotal) || 0), 0);
+  // Totales del período seleccionado (siempre sobre lo efectivamente cobrado + tracking de saldos pendientes)
+  const totalFacturado = ventasFiltradas.reduce((acc, v) => acc + obtenerCobradoVenta(v), 0);
+  const totalVendidoBruto = ventasFiltradas.reduce(
+    (acc, v) => acc + (parseFloat(v.precioTotal) || 0),
+    0
+  );
+  const totalPendienteCobro = ventasFiltradas.reduce(
+    (acc, v) => acc + obtenerSaldoPendienteVenta(v),
+    0
+  );
+  const cantidadPendientes = ventasFiltradas.filter(
+    (v) => obtenerSaldoPendienteVenta(v) > 0.01
+  ).length;
+  const totalRecuperoInsumos = ventasFiltradas.reduce(
+    (acc, v) => acc + (Number(v.recuperoAplicado) || 0),
+    0
+  );
+
   const aporteCaja30 = ventasFiltradas.reduce((acc, v) => acc + obtenerAporteCajaVenta(v), 0);
   const totalIngresosCaja = ingresosCajaFiltrados.reduce(
     (acc, i) => acc + (parseFloat(i.monto) || 0),
@@ -162,6 +243,10 @@ export const calcularResumenContable = ({ ventas = [], gastos = [], periodo = 't
   );
   const gastosHistorico = gastosRealesTodos.reduce((acc, g) => acc + (parseFloat(g.monto) || 0), 0);
   const saldoCajaHistorico = aporteCajaHistorico + ingresosCajaHistorico - gastosHistorico;
+  const pendienteCobroHistorico = ventas.reduce(
+    (acc, v) => acc + obtenerSaldoPendienteVenta(v),
+    0
+  );
 
   // Desglose de gastos por categoría en el período
   const mapaCategorias = new Map();
@@ -191,6 +276,7 @@ export const calcularResumenContable = ({ ventas = [], gastos = [], periodo = 't
         clave,
         label: formatearClaveMes(clave),
         ingresos: 0,
+        pendienteCobro: 0,
         cantidadVentas: 0,
         aporteCaja30: 0,
         ingresosCaja: 0,
@@ -206,7 +292,8 @@ export const calcularResumenContable = ({ ventas = [], gastos = [], periodo = 't
 
   ventas.forEach((v) => {
     const row = asegurarMes(obtenerClaveMes(v));
-    row.ingresos += parseFloat(v.precioTotal) || 0;
+    row.ingresos += obtenerCobradoVenta(v);
+    row.pendienteCobro += obtenerSaldoPendienteVenta(v);
     row.cantidadVentas += 1;
     row.aporteCaja30 += obtenerAporteCajaVenta(v);
     row.socio1 += obtenerSocio1Venta(v);
@@ -237,6 +324,11 @@ export const calcularResumenContable = ({ ventas = [], gastos = [], periodo = 't
     gastosFiltrados,
     ingresosCajaFiltrados,
     totalFacturado,
+    totalVendidoBruto,
+    totalPendienteCobro,
+    pendienteCobroHistorico,
+    cantidadPendientes,
+    totalRecuperoInsumos,
     aporteCaja30,
     totalIngresosCaja,
     ingresosCajaHistorico,

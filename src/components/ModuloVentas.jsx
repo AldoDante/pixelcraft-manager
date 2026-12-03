@@ -1,44 +1,100 @@
 import React, { useMemo, useState } from 'react';
 import { db } from '../firebase';
-import { collection, addDoc, deleteDoc, doc } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { registrarAuditoria } from '../utils/auditoria';
 import { redondearPrecioCliente } from '../utils/calculos';
 import {
   CATEGORIAS_GASTO,
   CATEGORIAS_INGRESO_CAJA,
+  calcularRepartoVenta,
   calcularResumenContable,
   formatearClaveMes,
   formatearFechaARDesdeISO,
   listarMesesDisponibles,
   obtenerAporteCajaVenta,
+  obtenerCobradoVenta,
+  obtenerFechaISO,
   obtenerHoyISO,
+  obtenerSaldoPendienteVenta,
   obtenerSocio1Venta,
   obtenerSocio2Venta,
 } from '../utils/contabilidad';
+import { exportarBalanceCSV, exportarBalancePDF } from '../utils/contabilidadExport';
 import ModalGasto from './ModalGasto';
 import ModalIngresoCaja from './ModalIngresoCaja';
+
+const obtenerInsumosProyecto = (proyecto) => {
+  if (!proyecto) return 0;
+  const val =
+    Number(proyecto.detalle?.extrasConMerma) ||
+    Number(proyecto.detalle?.extras) ||
+    Number(proyecto.insumosExternos) ||
+    0;
+  return val > 0 ? Math.round(val) : 0;
+};
 
 const crearEstadoInicialVenta = (proyectoInicial) => {
   const hoyISO = obtenerHoyISO();
   if (!proyectoInicial) {
     return {
       fechaISO: hoyISO,
+      esVentaLibre: false,
       proyectoSeleccionado: '',
+      productoLibreNombre: '',
+      tipoProyectoLibre: 'impresion_3d',
       nombreCliente: '',
       cantidad: 1,
       precioVentaManual: '',
       metodoPago: 'Transferencia',
+      estadoPago: 'pagado', // 'pagado' | 'seniado'
+      montoCobradoManual: '',
+      descontarInsumosCaja: false,
+      recuperoInsumosUnitario: '',
     };
   }
 
   const precioSugerido = redondearPrecioCliente(proyectoInicial.precioVenta);
+  const insumosUnit = obtenerInsumosProyecto(proyectoInicial);
+  const esCartel = proyectoInicial.tipoProyecto === 'carteleria_led';
   return {
     fechaISO: hoyISO,
+    esVentaLibre: false,
     proyectoSeleccionado: proyectoInicial.firestoreId || '',
+    productoLibreNombre: '',
+    tipoProyectoLibre: proyectoInicial.tipoProyecto || 'impresion_3d',
     nombreCliente: proyectoInicial.clienteNombre || '',
     cantidad: 1,
     precioVentaManual: precioSugerido > 0 ? String(precioSugerido) : '',
     metodoPago: 'Transferencia',
+    estadoPago: 'pagado',
+    montoCobradoManual: '',
+    descontarInsumosCaja: esCartel && insumosUnit > 0,
+    recuperoInsumosUnitario: insumosUnit > 0 ? String(insumosUnit) : '',
+  };
+};
+
+const crearEstadoDesdeVentaExistente = (venta) => {
+  const cobrado = obtenerCobradoVenta(venta);
+  const pendiente = obtenerSaldoPendienteVenta(venta);
+  const cantidad = parseInt(venta.cantidad, 10) || 1;
+  const recTotal = Number(venta.recuperoInsumos ?? venta.recuperoAplicado) || 0;
+  const recUnit = cantidad > 0 ? Math.round(recTotal / cantidad) : recTotal;
+  return {
+    fechaISO: obtenerFechaISO(venta),
+    esVentaLibre: !venta.proyectoId,
+    proyectoSeleccionado: venta.proyectoId || '',
+    productoLibreNombre: venta.productoNombre || '',
+    tipoProyectoLibre: venta.tipoProyecto || 'impresion_3d',
+    nombreCliente: venta.cliente === 'Cliente General' ? '' : venta.cliente || '',
+    cantidad,
+    precioVentaManual: String(
+      Number(venta.precioUnitario) || (cantidad > 0 ? Math.round((Number(venta.precioTotal) || 0) / cantidad) : 0)
+    ),
+    metodoPago: venta.metodoPago || 'Transferencia',
+    estadoPago: pendiente > 0.01 ? 'seniado' : 'pagado',
+    montoCobradoManual: pendiente > 0.01 ? String(Math.round(cobrado)) : '',
+    descontarInsumosCaja: recTotal > 0,
+    recuperoInsumosUnitario: recUnit > 0 ? String(recUnit) : '',
   };
 };
 
@@ -51,8 +107,12 @@ function ModuloVentas({
   onCerrarModalInicial,
 }) {
   const [modalVentaAbierto, setModalVentaAbierto] = useState(Boolean(proyectoInicial));
+  const [editandoVenta, setEditandoVenta] = useState(null);
   const [modalGastoAbierto, setModalGastoAbierto] = useState(false);
+  const [editandoGasto, setEditandoGasto] = useState(null);
   const [modalIngresoCajaAbierto, setModalIngresoCajaAbierto] = useState(false);
+  const [editandoIngreso, setEditandoIngreso] = useState(null);
+  const [exportandoPdf, setExportandoPdf] = useState(false);
   const [subTab, setSubTab] = useState('ventas'); // 'ventas' | 'gastos' | 'ingresos' | 'balance'
   const [periodo, setPeriodo] = useState('todos'); // 'todos' | 'YYYY-MM'
   const [ventaForm, setVentaForm] = useState(() => crearEstadoInicialVenta(proyectoInicial));
@@ -72,26 +132,54 @@ function ModuloVentas({
 
   const cerrarModalVenta = () => {
     setModalVentaAbierto(false);
+    setEditandoVenta(null);
     setVentaForm(crearEstadoInicialVenta(null));
     onCerrarModalInicial?.();
+  };
+
+  const abrirNuevaVenta = () => {
+    setEditandoVenta(null);
+    setVentaForm(crearEstadoInicialVenta(null));
+    setModalVentaAbierto(true);
+  };
+
+  const abrirEditarVenta = (venta) => {
+    setEditandoVenta(venta);
+    setVentaForm(crearEstadoDesdeVentaExistente(venta));
+    setModalVentaAbierto(true);
   };
 
   const handleSeleccionarProyecto = (firestoreId) => {
     const proyecto = proyectos.find((p) => p.firestoreId === firestoreId);
     const precioSugerido = proyecto ? redondearPrecioCliente(proyecto.precioVenta) : 0;
+    const insumosUnit = obtenerInsumosProyecto(proyecto);
+    const esCartel = proyecto?.tipoProyecto === 'carteleria_led';
     setVentaForm((prev) => ({
       ...prev,
       proyectoSeleccionado: firestoreId,
       nombreCliente: prev.nombreCliente || proyecto?.clienteNombre || '',
       precioVentaManual: precioSugerido > 0 ? String(precioSugerido) : '',
+      descontarInsumosCaja: esCartel && insumosUnit > 0,
+      recuperoInsumosUnitario: insumosUnit > 0 ? String(insumosUnit) : '',
     }));
   };
 
   const handleGuardarVenta = async (e) => {
     e.preventDefault();
-    const proyecto = proyectos.find((p) => p.firestoreId === ventaForm.proyectoSeleccionado);
+    const proyecto = !ventaForm.esVentaLibre
+      ? proyectos.find((p) => p.firestoreId === ventaForm.proyectoSeleccionado)
+      : null;
 
-    const cantidad = parseInt(ventaForm.cantidad, 10) || 1;
+    if (!ventaForm.esVentaLibre && !proyecto) {
+      alert('Seleccioná un proyecto guardado o cambiá a «Venta libre».');
+      return;
+    }
+    if (ventaForm.esVentaLibre && !ventaForm.productoLibreNombre.trim()) {
+      alert('Ingresá el nombre del producto o trabajo para la venta libre.');
+      return;
+    }
+
+    const cantidad = Math.max(1, parseInt(ventaForm.cantidad, 10) || 1);
     const precioManual = parseFloat(ventaForm.precioVentaManual);
     const precioUnitario =
       Number.isFinite(precioManual) && precioManual > 0
@@ -100,45 +188,152 @@ function ModuloVentas({
           ? redondearPrecioCliente(proyecto.precioVenta)
           : 0;
 
+    if (precioUnitario <= 0) {
+      alert('Ingresá un precio unitario mayor a 0.');
+      return;
+    }
+
     const precioTotal = precioUnitario * cantidad;
-    const cajaPixelCraft = precioTotal * 0.30; // 30% para la caja del taller
-    const socioA = precioTotal * 0.35;         // 35% Aldo Dante
-    const socioB = precioTotal * 0.35;         // 35% Alejandro Ruiz
+    const montoCobradoInput =
+      ventaForm.estadoPago === 'seniado'
+        ? Math.min(precioTotal, Math.max(0, parseFloat(ventaForm.montoCobradoManual) || 0))
+        : precioTotal;
+
+    if (ventaForm.estadoPago === 'seniado' && montoCobradoInput <= 0) {
+      alert('Ingresá el monto cobrado de la seña (mayor a 0).');
+      return;
+    }
+
+    const recuperoUnit = ventaForm.descontarInsumosCaja
+      ? Math.max(0, parseFloat(ventaForm.recuperoInsumosUnitario) || 0)
+      : 0;
+    const recuperoTotal = recuperoUnit * cantidad;
+
+    const reparto = calcularRepartoVenta({
+      precioTotal,
+      montoCobrado: montoCobradoInput,
+      recuperoInsumos: recuperoTotal,
+    });
 
     const fechaISO = ventaForm.fechaISO || obtenerHoyISO();
 
-    const nuevaVenta = {
-      id: Date.now(),
+    const datosVenta = {
       fechaISO,
       fecha: formatearFechaARDesdeISO(fechaISO),
       proyectoId: proyecto?.firestoreId || null,
-      tipoProyecto: proyecto?.tipoProyecto || 'impresion_3d',
-      productoNombre: proyecto ? proyecto.nombre : 'Venta Personalizada',
-      impresoraNombre: proyecto?.impresoraNombre || '3D',
-      cliente: ventaForm.nombreCliente || 'Cliente General',
+      tipoProyecto: ventaForm.esVentaLibre
+        ? ventaForm.tipoProyectoLibre || 'impresion_3d'
+        : proyecto?.tipoProyecto || 'impresion_3d',
+      productoNombre: ventaForm.esVentaLibre
+        ? ventaForm.productoLibreNombre.trim()
+        : proyecto?.nombre || 'Venta Personalizada',
+      impresoraNombre: proyecto?.impresoraNombre || (ventaForm.esVentaLibre ? 'Libre' : '3D'),
+      cliente: ventaForm.nombreCliente.trim() || 'Cliente General',
       cantidad,
       precioUnitario,
-      precioTotal,
-      cajaPixelCraft,
-      socioA,
-      socioB,
+      precioTotal: reparto.precioTotal,
+      montoCobrado: reparto.montoCobrado,
+      saldoPendiente: reparto.saldoPendiente,
+      estadoPago: reparto.estadoPago,
+      recuperoInsumos: reparto.recuperoInsumos,
+      recuperoAplicado: reparto.recuperoAplicado,
+      cajaPixelCraft: reparto.cajaPixelCraft,
+      socioA: reparto.socioA,
+      socioB: reparto.socioB,
       metodoPago: ventaForm.metodoPago,
-      registradoPor: nombreEmisor,
     };
 
     try {
-      await addDoc(collection(db, 'ventas'), nuevaVenta);
-      registrarAuditoria({
-        modulo: 'ventas',
-        accion: 'venta_creada',
-        titulo: `Venta: ${nuevaVenta.productoNombre} (${nuevaVenta.cliente})`,
-        resumen: `Total $${Math.round(nuevaVenta.precioTotal).toLocaleString('es-AR')} · x${nuevaVenta.cantidad} · ${nuevaVenta.metodoPago}`,
-        datos: nuevaVenta,
-      });
+      if (editandoVenta?.firestoreId) {
+        await updateDoc(doc(db, 'ventas', editandoVenta.firestoreId), {
+          ...datosVenta,
+          editadoPor: nombreEmisor,
+        });
+        registrarAuditoria({
+          modulo: 'ventas',
+          accion: 'venta_editada',
+          titulo: `Venta editada: ${datosVenta.productoNombre} (${datosVenta.cliente})`,
+          resumen: `Total $${Math.round(datosVenta.precioTotal).toLocaleString('es-AR')} · Cobrado $${Math.round(datosVenta.montoCobrado).toLocaleString('es-AR')}${datosVenta.saldoPendiente > 0 ? ` · Resta $${Math.round(datosVenta.saldoPendiente).toLocaleString('es-AR')}` : ''}`,
+          datos: { firestoreId: editandoVenta.firestoreId, ...datosVenta },
+        });
+      } else {
+        const nuevaVenta = {
+          id: Date.now(),
+          ...datosVenta,
+          registradoPor: nombreEmisor,
+        };
+        await addDoc(collection(db, 'ventas'), nuevaVenta);
+        registrarAuditoria({
+          modulo: 'ventas',
+          accion: 'venta_creada',
+          titulo: `Venta: ${nuevaVenta.productoNombre} (${nuevaVenta.cliente})`,
+          resumen: `Total $${Math.round(nuevaVenta.precioTotal).toLocaleString('es-AR')} · Cobrado $${Math.round(nuevaVenta.montoCobrado).toLocaleString('es-AR')} · x${nuevaVenta.cantidad} · ${nuevaVenta.metodoPago}`,
+          datos: nuevaVenta,
+        });
+      }
       cerrarModalVenta();
     } catch (err) {
       console.error('Error guardando venta:', err);
       alert('Error al registrar la venta.');
+    }
+  };
+
+  const handleCobrarSaldoVenta = async (venta) => {
+    const pendiente = obtenerSaldoPendienteVenta(venta);
+    if (pendiente <= 0.01) return;
+    if (
+      !window.confirm(
+        `¿Confirmás el cobro del saldo pendiente de ${formatoMoneda(pendiente)} para "${venta.productoNombre}" (${venta.cliente})? Se recalculará el reparto sobre el 100% cobrado.`
+      )
+    ) {
+      return;
+    }
+
+    const repartoCompleto = calcularRepartoVenta({
+      precioTotal: Number(venta.precioTotal) || 0,
+      montoCobrado: Number(venta.precioTotal) || 0,
+      recuperoInsumos: Number(venta.recuperoInsumos ?? venta.recuperoAplicado) || 0,
+    });
+
+    try {
+      await updateDoc(doc(db, 'ventas', venta.firestoreId), {
+        montoCobrado: repartoCompleto.montoCobrado,
+        saldoPendiente: 0,
+        estadoPago: 'pagado',
+        recuperoAplicado: repartoCompleto.recuperoAplicado,
+        cajaPixelCraft: repartoCompleto.cajaPixelCraft,
+        socioA: repartoCompleto.socioA,
+        socioB: repartoCompleto.socioB,
+        saldoCobradoPor: nombreEmisor,
+        fechaCobroSaldo: formatearFechaARDesdeISO(obtenerHoyISO()),
+      });
+      registrarAuditoria({
+        modulo: 'ventas',
+        accion: 'venta_saldo_cobrado',
+        titulo: `Saldo cobrado: ${venta.productoNombre} (${venta.cliente})`,
+        resumen: `Cobró saldo $${Math.round(pendiente).toLocaleString('es-AR')} · Total $${Math.round(repartoCompleto.precioTotal).toLocaleString('es-AR')} saldado`,
+        datos: { firestoreId: venta.firestoreId, ...repartoCompleto },
+      });
+    } catch (err) {
+      console.error('Error cobrando saldo:', err);
+      alert('No se pudo registrar el cobro del saldo.');
+    }
+  };
+
+  const handleExportarPDF = async () => {
+    setExportandoPdf(true);
+    try {
+      await exportarBalancePDF({
+        resumen,
+        etiquetaPeriodo: formatearClaveMes(periodo),
+        periodo,
+        nombreEmisor,
+      });
+    } catch (err) {
+      console.error('Error exportando PDF contable:', err);
+      alert('No se pudo generar el balance PDF.');
+    } finally {
+      setExportandoPdf(false);
     }
   };
 
@@ -247,6 +442,20 @@ function ModuloVentas({
                 🏦 Saldo acumulado real en Caja: {formatoMoneda(resumen.saldoCajaHistorico)}
               </span>
             )}
+            {resumen.pendienteCobroHistorico > 0 && (
+              <span
+                className="badge py-2 px-3"
+                style={{
+                  backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                  border: '1px solid #f59e0b',
+                  color: '#fbbf24',
+                  fontSize: '0.75rem',
+                }}
+                title="Total pendiente de cobrar de pedidos señados"
+              >
+                ⏳ Por cobrar: {formatoMoneda(resumen.pendienteCobroHistorico)}
+              </span>
+            )}
           </div>
 
           <div className="d-flex flex-wrap gap-2">
@@ -258,7 +467,7 @@ function ModuloVentas({
                 color: '#0b0e14',
                 boxShadow: '0 0 10px rgba(0,212,255,0.35)',
               }}
-              onClick={() => setModalVentaAbierto(true)}
+              onClick={abrirNuevaVenta}
             >
               + REGISTRAR VENTA
             </button>
@@ -270,7 +479,10 @@ function ModuloVentas({
                 color: '#0b0e14',
                 boxShadow: '0 0 10px rgba(0,255,136,0.3)',
               }}
-              onClick={() => setModalIngresoCajaAbierto(true)}
+              onClick={() => {
+                setEditandoIngreso(null);
+                setModalIngresoCajaAbierto(true);
+              }}
               title="Cargar fondo inicial, aporte de socios o dinero directo a Caja PixelCraft"
             >
               + INGRESAR A CAJA
@@ -283,9 +495,41 @@ function ModuloVentas({
                 color: '#0b0e14',
                 boxShadow: '0 0 10px rgba(255,170,0,0.3)',
               }}
-              onClick={() => setModalGastoAbierto(true)}
+              onClick={() => {
+                setEditandoGasto(null);
+                setModalGastoAbierto(true);
+              }}
             >
               − REGISTRAR GASTO
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm fw-bold px-2 py-2"
+              style={{
+                backgroundColor: '#0b0e14',
+                color: '#38bdf8',
+                border: '1px solid #2a3a52',
+              }}
+              onClick={() =>
+                exportarBalanceCSV({ resumen, etiquetaPeriodo, periodo })
+              }
+              title="Exportar ventas, gastos, ingresos y balance mensual a CSV (Excel)"
+            >
+              📥 CSV
+            </button>
+            <button
+              type="button"
+              disabled={exportandoPdf}
+              className="btn btn-sm fw-bold px-2 py-2"
+              style={{
+                backgroundColor: '#0b0e14',
+                color: '#e2e8f0',
+                border: '1px solid #2a3a52',
+              }}
+              onClick={handleExportarPDF}
+              title="Descargar balance contable en PDF"
+            >
+              {exportandoPdf ? 'Generando...' : '📄 PDF'}
             </button>
           </div>
         </div>
@@ -299,13 +543,18 @@ function ModuloVentas({
             className="card text-center p-3 h-100 shadow-sm"
             style={{ backgroundColor: '#151921', border: '1px solid #2a2f3a' }}
           >
-            <span className="text-muted small fw-bold">TOTAL FACTURADO</span>
+            <span className="text-muted small fw-bold">TOTAL COBRADO</span>
             <h4 className="fw-bold mt-2 text-white font-mono">
               {formatoMoneda(resumen.totalFacturado)}
             </h4>
             <span className="small text-muted">
               {resumen.ventasFiltradas.length} ventas · {etiquetaPeriodo}
             </span>
+            {resumen.totalPendienteCobro > 0 && (
+              <div style={{ fontSize: '0.72rem', color: '#fbbf24', marginTop: 2 }}>
+                ⏳ Pendiente ({resumen.cantidadPendientes}): {formatoMoneda(resumen.totalPendienteCobro)}
+              </div>
+            )}
           </div>
         </div>
 
@@ -458,7 +707,7 @@ function ModuloVentas({
                 <button
                   type="button"
                   className="btn btn-sm btn-outline-info"
-                  onClick={() => setModalVentaAbierto(true)}
+                  onClick={abrirNuevaVenta}
                 >
                   Registrar una venta
                 </button>
@@ -483,7 +732,10 @@ function ModuloVentas({
                 </thead>
                 <tbody className="small">
                   {resumen.ventasFiltradas.map((v) => {
-                    const cobrado = parseFloat(v.precioTotal) || 0;
+                    const totalVenta = parseFloat(v.precioTotal) || 0;
+                    const cobrado = obtenerCobradoVenta(v);
+                    const pendiente = obtenerSaldoPendienteVenta(v);
+                    const recupero = Number(v.recuperoAplicado) || 0;
                     const caja = obtenerAporteCajaVenta(v);
                     const s1 = obtenerSocio1Venta(v);
                     const s2 = obtenerSocio2Venta(v);
@@ -494,6 +746,23 @@ function ModuloVentas({
                         <td>
                           <span className="fw-bold text-white">{v.productoNombre}</span>{' '}
                           <span className="badge bg-secondary ms-1">x{v.cantidad}</span>
+                          {!v.proyectoId && (
+                            <span
+                              className="badge ms-1"
+                              style={{
+                                backgroundColor: 'rgba(168,85,247,0.18)',
+                                color: '#c084fc',
+                                border: '1px solid rgba(168,85,247,0.45)',
+                              }}
+                            >
+                              Libre
+                            </span>
+                          )}
+                          {recupero > 0 && (
+                            <div style={{ fontSize: '0.68rem', color: '#fbbf24' }}>
+                              🔄 Recupero insumos a Caja: {formatoMoneda(recupero)}
+                            </div>
+                          )}
                         </td>
                         <td className="text-muted">{v.cliente}</td>
                         <td>
@@ -501,11 +770,44 @@ function ModuloVentas({
                             {v.metodoPago || 'General'}
                           </span>
                         </td>
-                        <td className="text-white fw-bold">{formatoMoneda(cobrado)}</td>
+                        <td>
+                          <div className="text-white fw-bold">{formatoMoneda(cobrado)}</div>
+                          {pendiente > 0.01 ? (
+                            <div style={{ fontSize: '0.68rem', color: '#fbbf24' }}>
+                              ⏳ Seña · Resta {formatoMoneda(pendiente)} (de {formatoMoneda(totalVenta)})
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: '0.66rem', color: '#34d399' }}>✓ Pagado</div>
+                          )}
+                        </td>
                         <td className="text-warning fw-semibold">{formatoMoneda(caja)}</td>
                         <td style={{ color: '#00d4ff' }}>{formatoMoneda(s1)}</td>
                         <td style={{ color: '#00d4ff' }}>{formatoMoneda(s2)}</td>
-                        <td className="text-end pe-3">
+                        <td className="text-end pe-3 text-nowrap">
+                          {pendiente > 0.01 && (
+                            <button
+                              type="button"
+                              className="btn btn-sm py-0 px-2 me-1 fw-bold"
+                              style={{
+                                backgroundColor: 'rgba(0,255,136,0.15)',
+                                color: '#00ff88',
+                                border: '1px solid rgba(0,255,136,0.45)',
+                                fontSize: '0.72rem',
+                              }}
+                              onClick={() => handleCobrarSaldoVenta(v)}
+                              title={`Marcar saldo pendiente (${formatoMoneda(pendiente)}) como cobrado`}
+                            >
+                              💵 Saldar
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-info py-0 px-2 me-1 border-0"
+                            onClick={() => abrirEditarVenta(v)}
+                            title="Editar venta"
+                          >
+                            ✏️
+                          </button>
                           <button
                             type="button"
                             className="btn btn-sm btn-outline-danger py-0 px-2 border-0"
@@ -608,7 +910,18 @@ function ModuloVentas({
                         <td className="text-danger fw-bold font-mono">
                           − {formatoMoneda(g.monto)}
                         </td>
-                        <td className="text-end pe-3">
+                        <td className="text-end pe-3 text-nowrap">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-warning py-0 px-2 me-1 border-0"
+                            onClick={() => {
+                              setEditandoGasto(g);
+                              setModalGastoAbierto(true);
+                            }}
+                            title="Editar gasto"
+                          >
+                            ✏️
+                          </button>
                           <button
                             type="button"
                             className="btn btn-sm btn-outline-danger py-0 px-2 border-0"
@@ -712,7 +1025,18 @@ function ModuloVentas({
                         <td className="fw-bold font-mono" style={{ color: '#00ff88' }}>
                           + {formatoMoneda(item.monto)}
                         </td>
-                        <td className="text-end pe-3">
+                        <td className="text-end pe-3 text-nowrap">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-success py-0 px-2 me-1 border-0"
+                            onClick={() => {
+                              setEditandoIngreso(item);
+                              setModalIngresoCajaAbierto(true);
+                            }}
+                            title="Editar ingreso a caja"
+                          >
+                            ✏️
+                          </button>
                           <button
                             type="button"
                             className="btn btn-sm btn-outline-danger py-0 px-2 border-0"
@@ -892,14 +1216,14 @@ function ModuloVentas({
         </div>
       )}
 
-      {/* MODAL REGISTRAR VENTA */}
+      {/* MODAL REGISTRAR / EDITAR VENTA */}
       {modalVentaAbierto && (
         <div
           className="modal show d-block"
           tabIndex="-1"
           style={{ backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(3px)' }}
         >
-          <div className="modal-dialog modal-dialog-centered">
+          <div className="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div
               className="modal-content text-white"
               style={{ backgroundColor: '#151921', border: '1px solid #00d4ff' }}
@@ -912,7 +1236,7 @@ function ModuloVentas({
                   className="modal-title fw-bold"
                   style={{ color: '#00d4ff', fontSize: '0.85rem', letterSpacing: '0.5px' }}
                 >
-                  REGISTRAR NUEVA VENTA
+                  {editandoVenta ? '✏️ EDITAR VENTA' : 'REGISTRAR NUEVA VENTA'}
                 </h6>
                 <button
                   type="button"
@@ -923,6 +1247,34 @@ function ModuloVentas({
 
               <form onSubmit={handleGuardarVenta}>
                 <div className="modal-body p-4">
+                  {/* MODO: PROYECTO GUARDADO vs VENTA LIBRE */}
+                  <div className="d-grid mb-3" style={{ gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm fw-bold"
+                      style={{
+                        backgroundColor: !ventaForm.esVentaLibre ? 'rgba(0,212,255,0.16)' : '#0b0e14',
+                        color: !ventaForm.esVentaLibre ? '#00d4ff' : '#94a3b8',
+                        border: `1px solid ${!ventaForm.esVentaLibre ? '#00d4ff' : '#2a2f3a'}`,
+                      }}
+                      onClick={() => setVentaForm({ ...ventaForm, esVentaLibre: false })}
+                    >
+                      📁 Proyecto guardado
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm fw-bold"
+                      style={{
+                        backgroundColor: ventaForm.esVentaLibre ? 'rgba(192,132,252,0.16)' : '#0b0e14',
+                        color: ventaForm.esVentaLibre ? '#c084fc' : '#94a3b8',
+                        border: `1px solid ${ventaForm.esVentaLibre ? '#c084fc' : '#2a2f3a'}`,
+                      }}
+                      onClick={() => setVentaForm({ ...ventaForm, esVentaLibre: true })}
+                    >
+                      ✨ Venta libre
+                    </button>
+                  </div>
+
                   <div className="row g-2 mb-3">
                     <div className="col-5">
                       <label className="small text-white mb-1 fw-bold">Fecha</label>
@@ -952,25 +1304,58 @@ function ModuloVentas({
                     </div>
                   </div>
 
-                  <div className="mb-3">
-                    <label className="small text-white mb-1 fw-bold">
-                      Pieza o Proyecto Calculado
-                    </label>
-                    <select
-                      className="form-select bg-dark text-white border-secondary"
-                      value={ventaForm.proyectoSeleccionado}
-                      onChange={(e) => handleSeleccionarProyecto(e.target.value)}
-                      required
-                    >
-                      <option value="">-- Seleccionar de los proyectos guardados --</option>
-                      {proyectos.map((p) => (
-                        <option key={p.firestoreId} value={p.firestoreId}>
-                          {p.nombre} (Cobro sugerido:{' '}
-                          {formatoMoneda(redondearPrecioCliente(p.precioVenta))})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {!ventaForm.esVentaLibre ? (
+                    <div className="mb-3">
+                      <label className="small text-white mb-1 fw-bold">
+                        Pieza o Proyecto Calculado
+                      </label>
+                      <select
+                        className="form-select bg-dark text-white border-secondary"
+                        value={ventaForm.proyectoSeleccionado}
+                        onChange={(e) => handleSeleccionarProyecto(e.target.value)}
+                        required
+                      >
+                        <option value="">-- Seleccionar de los proyectos guardados --</option>
+                        {proyectos.map((p) => (
+                          <option key={p.firestoreId} value={p.firestoreId}>
+                            {p.nombre} (Cobro sugerido:{' '}
+                            {formatoMoneda(redondearPrecioCliente(p.precioVenta))})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="row g-2 mb-3">
+                      <div className="col-8">
+                        <label className="small text-white mb-1 fw-bold">
+                          Producto / Trabajo
+                        </label>
+                        <input
+                          type="text"
+                          className="form-control bg-dark text-white border-secondary"
+                          placeholder="Ej: Cartel Daytona Neón 1m / Llavero promo"
+                          value={ventaForm.productoLibreNombre}
+                          onChange={(e) =>
+                            setVentaForm({ ...ventaForm, productoLibreNombre: e.target.value })
+                          }
+                          required
+                        />
+                      </div>
+                      <div className="col-4">
+                        <label className="small text-white mb-1 fw-bold">Rubro</label>
+                        <select
+                          className="form-select bg-dark text-white border-secondary"
+                          value={ventaForm.tipoProyectoLibre}
+                          onChange={(e) =>
+                            setVentaForm({ ...ventaForm, tipoProyectoLibre: e.target.value })
+                          }
+                        >
+                          <option value="impresion_3d">Impresión 3D</option>
+                          <option value="carteleria_led">Cartelería</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="row g-2 mb-3">
                     <div className="col-6">
@@ -1002,10 +1387,10 @@ function ModuloVentas({
                       <label className="small text-white mb-1">Precio un. ($)</label>
                       <input
                         type="number"
-                        min="0"
+                        min="1"
                         step="1"
                         className="form-control bg-dark text-info border-secondary fw-bold"
-                        placeholder="Cobrado"
+                        placeholder="Total un."
                         value={ventaForm.precioVentaManual}
                         onChange={(e) =>
                           setVentaForm({ ...ventaForm, precioVentaManual: e.target.value })
@@ -1015,43 +1400,245 @@ function ModuloVentas({
                     </div>
                   </div>
 
-                  {/* PREVIEW DEL REPARTO 30% / 35% / 35% */}
-                  {ventaForm.proyectoSeleccionado &&
-                    (() => {
-                      const sel = proyectos.find(
-                        (p) => p.firestoreId === ventaForm.proyectoSeleccionado
-                      );
-                      if (!sel) return null;
-                      const precioUnitarioPreview =
-                        Number(ventaForm.precioVentaManual) > 0
-                          ? Number(ventaForm.precioVentaManual)
-                          : redondearPrecioCliente(sel.precioVenta);
-                      const totalVenta =
-                        precioUnitarioPreview * (parseInt(ventaForm.cantidad, 10) || 1);
-                      return (
+                  {/* SEÑA / COBRO PARCIAL */}
+                  {(() => {
+                    const sel = !ventaForm.esVentaLibre
+                      ? proyectos.find((p) => p.firestoreId === ventaForm.proyectoSeleccionado)
+                      : null;
+                    const cant = Math.max(1, parseInt(ventaForm.cantidad, 10) || 1);
+                    const pUnit =
+                      Number(ventaForm.precioVentaManual) > 0
+                        ? Number(ventaForm.precioVentaManual)
+                        : sel
+                          ? redondearPrecioCliente(sel.precioVenta)
+                          : 0;
+                    const totalVenta = pUnit * cant;
+                    const cobradoPreview =
+                      ventaForm.estadoPago === 'seniado'
+                        ? Math.min(totalVenta, Math.max(0, Number(ventaForm.montoCobradoManual) || 0))
+                        : totalVenta;
+                    const recTotal = ventaForm.descontarInsumosCaja
+                      ? Math.max(0, Number(ventaForm.recuperoInsumosUnitario) || 0) * cant
+                      : 0;
+                    const reparto = calcularRepartoVenta({
+                      precioTotal: totalVenta,
+                      montoCobrado: cobradoPreview,
+                      recuperoInsumos: recTotal,
+                    });
+
+                    return (
+                      <>
                         <div
-                          className="p-2 rounded mt-2"
-                          style={{
-                            backgroundColor: '#0b0e14',
-                            border: '1px solid #2a2f3a',
-                            fontSize: '0.75rem',
-                          }}
+                          className="p-2 rounded mb-3"
+                          style={{ backgroundColor: '#0b0e14', border: '1px solid #233047' }}
                         >
-                          <div className="d-flex justify-content-between mb-1">
-                            <span className="text-muted">Total a Cobrar:</span>
-                            <span className="fw-bold text-white">{formatoMoneda(totalVenta)}</span>
+                          <div className="d-flex justify-content-between align-items-center mb-2">
+                            <span className="small fw-bold text-white">Estado del cobro</span>
+                            <div className="d-flex gap-1">
+                              <button
+                                type="button"
+                                className="btn btn-sm py-0 px-2 fw-bold"
+                                style={{
+                                  fontSize: '0.72rem',
+                                  backgroundColor:
+                                    ventaForm.estadoPago === 'pagado'
+                                      ? 'rgba(0,255,136,0.18)'
+                                      : '#151921',
+                                  color: ventaForm.estadoPago === 'pagado' ? '#00ff88' : '#94a3b8',
+                                  border: `1px solid ${
+                                    ventaForm.estadoPago === 'pagado' ? '#00ff88' : '#2a2f3a'
+                                  }`,
+                                }}
+                                onClick={() =>
+                                  setVentaForm({
+                                    ...ventaForm,
+                                    estadoPago: 'pagado',
+                                    montoCobradoManual: '',
+                                  })
+                                }
+                              >
+                                ✓ Cobrado 100%
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm py-0 px-2 fw-bold"
+                                style={{
+                                  fontSize: '0.72rem',
+                                  backgroundColor:
+                                    ventaForm.estadoPago === 'seniado'
+                                      ? 'rgba(245,158,11,0.2)'
+                                      : '#151921',
+                                  color: ventaForm.estadoPago === 'seniado' ? '#fbbf24' : '#94a3b8',
+                                  border: `1px solid ${
+                                    ventaForm.estadoPago === 'seniado' ? '#f59e0b' : '#2a2f3a'
+                                  }`,
+                                }}
+                                onClick={() =>
+                                  setVentaForm({
+                                    ...ventaForm,
+                                    estadoPago: 'seniado',
+                                    montoCobradoManual:
+                                      ventaForm.montoCobradoManual ||
+                                      (totalVenta > 0 ? String(Math.round(totalVenta * 0.5)) : ''),
+                                  })
+                                }
+                              >
+                                ⏳ Seña / Parcial
+                              </button>
+                            </div>
                           </div>
-                          <div className="d-flex justify-content-between text-warning mb-1">
-                            <span>🏦 Caja PixelCraft (30%):</span>
-                            <span className="fw-bold">{formatoMoneda(totalVenta * 0.30)}</span>
-                          </div>
-                          <div className="d-flex justify-content-between" style={{ color: '#00d4ff' }}>
-                            <span>🤝 Aldo &amp; Alejandro (35% c/u):</span>
-                            <span className="fw-bold">{formatoMoneda(totalVenta * 0.35)}</span>
-                          </div>
+
+                          {ventaForm.estadoPago === 'seniado' && (
+                            <div className="row g-2 align-items-end">
+                              <div className="col-7">
+                                <label className="small text-warning mb-1">
+                                  Monto ya cobrado ($)
+                                </label>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max={totalVenta > 0 ? totalVenta : undefined}
+                                  step="1"
+                                  className="form-control form-control-sm bg-dark text-warning border-warning fw-bold"
+                                  placeholder="Ej: 50% de seña"
+                                  value={ventaForm.montoCobradoManual}
+                                  onChange={(e) =>
+                                    setVentaForm({
+                                      ...ventaForm,
+                                      montoCobradoManual: e.target.value,
+                                    })
+                                  }
+                                  required
+                                />
+                              </div>
+                              <div className="col-5 d-flex flex-column gap-1">
+                                {totalVenta > 0 && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-warning py-0"
+                                    style={{ fontSize: '0.7rem' }}
+                                    onClick={() =>
+                                      setVentaForm({
+                                        ...ventaForm,
+                                        montoCobradoManual: String(Math.round(totalVenta * 0.5)),
+                                      })
+                                    }
+                                  >
+                                    Usar 50% ({formatoMoneda(totalVenta * 0.5)})
+                                  </button>
+                                )}
+                                <div className="text-muted text-end" style={{ fontSize: '0.7rem' }}>
+                                  Resta: <strong className="text-warning">{formatoMoneda(reparto.saldoPendiente)}</strong>
+                                </div>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      );
-                    })()}
+
+                        {/* RECUPERO DE INSUMOS PARA CAJA ANTES DE REPARTIR */}
+                        <div
+                          className="p-2 rounded mb-3"
+                          style={{ backgroundColor: '#0b0e14', border: '1px solid #233047' }}
+                        >
+                          <div className="form-check form-switch m-0">
+                            <input
+                              className="form-check-input"
+                              type="checkbox"
+                              role="switch"
+                              id="chkRecuperoInsumos"
+                              checked={Boolean(ventaForm.descontarInsumosCaja)}
+                              onChange={(e) =>
+                                setVentaForm({
+                                  ...ventaForm,
+                                  descontarInsumosCaja: e.target.checked,
+                                })
+                              }
+                            />
+                            <label
+                              className="form-check-label small fw-bold text-warning"
+                              htmlFor="chkRecuperoInsumos"
+                              style={{ cursor: 'pointer' }}
+                            >
+                              🔄 Devolver insumos a Caja antes de repartir 30/35/35
+                            </label>
+                          </div>
+                          {ventaForm.descontarInsumosCaja && (
+                            <div className="mt-2">
+                              <label className="small text-muted mb-1">
+                                Insumos por unidad a recuperar en Caja (neón, LED, fuente, cables...)
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                className="form-control form-control-sm bg-dark text-warning border-secondary fw-bold"
+                                placeholder="Ej: 35000"
+                                value={ventaForm.recuperoInsumosUnitario}
+                                onChange={(e) =>
+                                  setVentaForm({
+                                    ...ventaForm,
+                                    recuperoInsumosUnitario: e.target.value,
+                                  })
+                                }
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        {/* PREVIEW DEL REPARTO */}
+                        {totalVenta > 0 && (
+                          <div
+                            className="p-2 rounded"
+                            style={{
+                              backgroundColor: '#0b0e14',
+                              border: '1px solid #2a2f3a',
+                              fontSize: '0.75rem',
+                            }}
+                          >
+                            <div className="d-flex justify-content-between mb-1">
+                              <span className="text-muted">
+                                {reparto.saldoPendiente > 0.01
+                                  ? 'Cobrado ahora (seña):'
+                                  : 'Total a Cobrar:'}
+                              </span>
+                              <span className="fw-bold text-white">
+                                {formatoMoneda(reparto.montoCobrado)}
+                                {reparto.saldoPendiente > 0.01 && (
+                                  <span className="text-warning ms-1">
+                                    (de {formatoMoneda(reparto.precioTotal)})
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                            {reparto.recuperoAplicado > 0 && (
+                              <div className="d-flex justify-content-between text-warning mb-1">
+                                <span>🔄 Recupero insumos → Caja:</span>
+                                <span className="fw-bold">
+                                  {formatoMoneda(reparto.recuperoAplicado)}
+                                </span>
+                              </div>
+                            )}
+                            <div className="d-flex justify-content-between text-warning mb-1">
+                              <span>
+                                🏦 Caja PixelCraft{' '}
+                                {reparto.recuperoAplicado > 0 ? '(Recupero + 30%)' : '(30%)'}:
+                              </span>
+                              <span className="fw-bold">
+                                {formatoMoneda(reparto.cajaPixelCraft)}
+                              </span>
+                            </div>
+                            <div className="d-flex justify-content-between" style={{ color: '#00d4ff' }}>
+                              <span>
+                                🤝 Aldo &amp; Alejandro (35% c/u
+                                {reparto.recuperoAplicado > 0 ? ' s/remanente' : ''}):
+                              </span>
+                              <span className="fw-bold">{formatoMoneda(reparto.socioA)}</span>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
 
                 <div
@@ -1070,7 +1657,7 @@ function ModuloVentas({
                     className="btn btn-sm fw-bold px-3"
                     style={{ backgroundColor: '#00d4ff', color: '#0b0e14' }}
                   >
-                    CONFIRMAR VENTA
+                    {editandoVenta ? 'GUARDAR CAMBIOS' : 'CONFIRMAR VENTA'}
                   </button>
                 </div>
               </form>
@@ -1079,21 +1666,29 @@ function ModuloVentas({
         </div>
       )}
 
-      {/* MODAL REGISTRAR GASTO DEL TALLER */}
+      {/* MODAL REGISTRAR / EDITAR GASTO DEL TALLER */}
       {modalGastoAbierto && (
         <ModalGasto
           saldoCajaHistorico={resumen.saldoCajaHistorico}
           nombreEmisor={nombreEmisor}
-          onClose={() => setModalGastoAbierto(false)}
+          gastoEditar={editandoGasto}
+          onClose={() => {
+            setModalGastoAbierto(false);
+            setEditandoGasto(null);
+          }}
         />
       )}
 
-      {/* MODAL INGRESAR DINERO A CAJA PIXELCRAFT */}
+      {/* MODAL INGRESAR / EDITAR DINERO EN CAJA PIXELCRAFT */}
       {modalIngresoCajaAbierto && (
         <ModalIngresoCaja
           saldoCajaHistorico={resumen.saldoCajaHistorico}
           nombreEmisor={nombreEmisor}
-          onClose={() => setModalIngresoCajaAbierto(false)}
+          ingresoEditar={editandoIngreso}
+          onClose={() => {
+            setModalIngresoCajaAbierto(false);
+            setEditandoIngreso(null);
+          }}
         />
       )}
     </div>

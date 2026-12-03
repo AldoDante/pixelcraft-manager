@@ -1,29 +1,33 @@
 import React, { useState } from 'react';
 import { db } from '../firebase';
-import { collection, addDoc } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
 import { registrarAuditoria } from '../utils/auditoria';
 import {
   CATEGORIAS_GASTO,
+  obtenerFechaISO,
   obtenerHoyISO,
   formatearFechaARDesdeISO,
 } from '../utils/contabilidad';
 
-function ModalGasto({ saldoCajaHistorico, nombreEmisor, onClose }) {
+function ModalGasto({ saldoCajaHistorico, nombreEmisor, gastoEditar = null, onClose }) {
+  const esEdicion = Boolean(gastoEditar?.firestoreId);
   const [gastoForm, setGastoForm] = useState({
-    fechaISO: obtenerHoyISO(),
-    categoria: CATEGORIAS_GASTO[0].id,
-    descripcion: '',
-    proveedor: '',
-    monto: '',
-    metodoPago: 'Transferencia',
+    fechaISO: esEdicion ? obtenerFechaISO(gastoEditar) : obtenerHoyISO(),
+    categoria: gastoEditar?.categoria || CATEGORIAS_GASTO[0].id,
+    descripcion: gastoEditar?.descripcion || '',
+    proveedor: gastoEditar?.proveedor || '',
+    monto: gastoEditar?.monto !== undefined ? String(gastoEditar.monto) : '',
+    metodoPago: gastoEditar?.metodoPago || 'Transferencia',
   });
   const [guardando, setGuardando] = useState(false);
 
   const formatoMoneda = (val) =>
     (val || 0).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
 
+  const montoOriginal = esEdicion ? parseFloat(gastoEditar?.monto) || 0 : 0;
   const montoNumerico = parseFloat(gastoForm.monto) || 0;
-  const saldoResultante = saldoCajaHistorico - montoNumerico;
+  const saldoBaseAntesDeEsteGasto = saldoCajaHistorico + montoOriginal;
+  const saldoResultante = saldoBaseAntesDeEsteGasto - montoNumerico;
 
   const handleGuardarGasto = async (e) => {
     e.preventDefault();
@@ -34,8 +38,8 @@ function ModalGasto({ saldoCajaHistorico, nombreEmisor, onClose }) {
 
     setGuardando(true);
     try {
-      const nuevoGasto = {
-        id: Date.now(),
+      const datosGasto = {
+        tipoMovimiento: 'gasto',
         fechaISO: gastoForm.fechaISO || obtenerHoyISO(),
         fecha: formatearFechaARDesdeISO(gastoForm.fechaISO),
         categoria: gastoForm.categoria,
@@ -43,17 +47,35 @@ function ModalGasto({ saldoCajaHistorico, nombreEmisor, onClose }) {
         proveedor: gastoForm.proveedor.trim(),
         monto: montoNumerico,
         metodoPago: gastoForm.metodoPago,
-        registradoPor: nombreEmisor || 'PixelCraft 3D',
       };
 
-      await addDoc(collection(db, 'gastos'), nuevoGasto);
-      registrarAuditoria({
-        modulo: 'ventas',
-        accion: 'gasto_creado',
-        titulo: `Gasto: ${nuevoGasto.descripcion}`,
-        resumen: `$${Math.round(nuevoGasto.monto).toLocaleString('es-AR')} · ${nuevoGasto.categoria} · ${nuevoGasto.metodoPago}`,
-        datos: nuevoGasto,
-      });
+      if (esEdicion) {
+        await updateDoc(doc(db, 'gastos', gastoEditar.firestoreId), {
+          ...datosGasto,
+          editadoPor: nombreEmisor || 'PixelCraft 3D',
+        });
+        registrarAuditoria({
+          modulo: 'ventas',
+          accion: 'gasto_editado',
+          titulo: `Gasto editado: ${datosGasto.descripcion}`,
+          resumen: `$${Math.round(datosGasto.monto).toLocaleString('es-AR')} (antes $${Math.round(montoOriginal).toLocaleString('es-AR')}) · ${datosGasto.categoria}`,
+          datos: { firestoreId: gastoEditar.firestoreId, ...datosGasto },
+        });
+      } else {
+        const nuevoGasto = {
+          id: Date.now(),
+          ...datosGasto,
+          registradoPor: nombreEmisor || 'PixelCraft 3D',
+        };
+        await addDoc(collection(db, 'gastos'), nuevoGasto);
+        registrarAuditoria({
+          modulo: 'ventas',
+          accion: 'gasto_creado',
+          titulo: `Gasto: ${nuevoGasto.descripcion}`,
+          resumen: `$${Math.round(nuevoGasto.monto).toLocaleString('es-AR')} · ${nuevoGasto.categoria} · ${nuevoGasto.metodoPago}`,
+          datos: nuevoGasto,
+        });
+      }
       onClose();
     } catch (err) {
       console.error('Error guardando gasto:', err);
@@ -82,7 +104,9 @@ function ModalGasto({ saldoCajaHistorico, nombreEmisor, onClose }) {
               className="modal-title fw-bold text-warning"
               style={{ fontSize: '0.85rem', letterSpacing: '0.5px' }}
             >
-              🧾 REGISTRAR GASTO DEL TALLER (CAJA PIXELCRAFT)
+              {esEdicion
+                ? '✏️ EDITAR GASTO DEL TALLER (CAJA PIXELCRAFT)'
+                : '🧾 REGISTRAR GASTO DEL TALLER (CAJA PIXELCRAFT)'}
             </h6>
             <button
               type="button"
@@ -194,9 +218,11 @@ function ModalGasto({ saldoCajaHistorico, nombreEmisor, onClose }) {
                 }}
               >
                 <div className="d-flex justify-content-between mb-1">
-                  <span className="text-muted">🏦 Caja PixelCraft actual:</span>
+                  <span className="text-muted">
+                    {esEdicion ? '🏦 Caja sin este gasto:' : '🏦 Caja PixelCraft actual:'}
+                  </span>
                   <span className="fw-bold text-warning">
-                    {formatoMoneda(saldoCajaHistorico)}
+                    {formatoMoneda(saldoBaseAntesDeEsteGasto)}
                   </span>
                 </div>
                 <div className="d-flex justify-content-between mb-1">
@@ -241,7 +267,7 @@ function ModalGasto({ saldoCajaHistorico, nombreEmisor, onClose }) {
                 className="btn btn-sm fw-bold px-3"
                 style={{ backgroundColor: '#ffaa00', color: '#0b0e14' }}
               >
-                {guardando ? 'GUARDANDO...' : 'CONFIRMAR GASTO'}
+                {guardando ? 'GUARDANDO...' : esEdicion ? 'GUARDAR CAMBIOS' : 'CONFIRMAR GASTO'}
               </button>
             </div>
           </form>
