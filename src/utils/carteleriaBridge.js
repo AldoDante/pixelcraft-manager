@@ -21,20 +21,14 @@ export function mapearCarteleriaAFormulario({
 
   const esNeon = mode === 'neon';
   const subtipoCartel = esNeon ? 'neon_flex' : 'corporea';
-  const areaAcrilicoM2 = Number(metrics.commercialAreaM2) || 0;
+  const areaComercialM2 = Number(metrics.commercialAreaM2) || 0;
   const metrosLed = Number(metrics.ledToPurchaseMeters) || 0;
-  const usaAcrilico =
-    precios.includeAcrylicBacking !== undefined
-      ? Boolean(precios.includeAcrylicBacking)
-      : !esNeon && !precios.includePrintedDiffuser;
 
-  const precioAcrilicoM2 = usaAcrilico ? Number(precios.acrilicoPorM2) || 0 : 0;
   const precioLedMetro = Number(precios.ledPorMetro) || 0;
   const precioFuente = Number(precios.fuente12V) || 0;
   const otrosExtras = Number(precios.otrosExtras) || 0;
 
   const costoInsumosCartel =
-    areaAcrilicoM2 * precioAcrilicoM2 +
     metrosLed * precioLedMetro +
     precioFuente +
     otrosExtras;
@@ -55,9 +49,6 @@ export function mapearCarteleriaAFormulario({
   else if (structureCode) partesDetalle.push(`Estructura ${structureCode}`);
   if (widthCm > 0 && heightCm > 0) {
     partesDetalle.push(`${Math.round(widthCm)}×${Math.round(heightCm)} cm`);
-  }
-  if (usaAcrilico && areaAcrilicoM2 > 0) {
-    partesDetalle.push(`Acrílico ${areaAcrilicoM2.toFixed(2)} m²`);
   }
   if (metrosLed > 0) {
     partesDetalle.push(`${esNeon ? 'Neón Flex' : 'LED'} ${metrosLed.toFixed(1)} m`);
@@ -108,7 +99,7 @@ export function mapearCarteleriaAFormulario({
       mode: mode || 'box',
       widthCm,
       heightCm,
-      commercialAreaM2: areaAcrilicoM2,
+      commercialAreaM2: areaComercialM2,
       commercialPerimeterM: Number(metrics.commercialPerimeterM) || 0,
       illuminableAreaM2: Number(metrics.illuminableAreaM2) || 0,
       actualDepthMm: Number(metrics.actualDepthMm) || 0,

@@ -53,7 +53,7 @@ export const VALORES_DEFECTO = {
   recargoExtrasPct: 0, // 0% por defecto (opcional +20% / +30% sobre insumos externos en impresión 3D)
   comisionCanalPct: 25, // Recargo estimado para canal MercadoLibre / Tarjeta MP
   // Defaults para Modo Cartelería (Corpórea / Neón Flex 3D)
-  desperdicioInsumosPct: 10, // Merma en neón flex, acrílico y cortes
+  desperdicioInsumosPct: 10, // Merma en neón flex, LEDs y cortes
   recargoExteriorPct: 25,    // Sellado IP65, silicona neutra y protección UV
   tarifaPorSoldadura: 800,   // Costo mano de obra por corte/soldadura de tramo neón/LED
   tarifaPorUnion3D: 1200,    // Costo mano de obra por pegado/alineado de piezas partidas (guillotina)
@@ -104,7 +104,7 @@ export const calcularPresupuestoFinal = (datos) => {
   const costoServiceHora = costoService / 500;
   const costoDesgasteYService = tImp * (costoAmortizacionHora + costoServiceHora);
 
-  // 4. Insumos Extras (LEDs/Neón, acrílico, fuente, cables, dimmer, corte láser)
+  // 4. Insumos Extras (LEDs/Neón, fuente, cables, dimmer, tornillería)
   const costoExtras = Math.max(0, parseFloat(datos.insumosExternos) || 0);
   const desperdicioInsumosPct = esCarteleria
     ? (datos.desperdicioInsumosPct !== undefined && datos.desperdicioInsumosPct !== ""
@@ -157,7 +157,7 @@ export const calcularPresupuestoFinal = (datos) => {
 
   // 6. Costo de Producción Total y Ganancia según modo
   // En modo Cartelería (por defecto), el margen aplica sobre toda la fabricación (3D + insumos + armado + IP65),
-  // igualando la estructura de precios de talleres de cartelería y evitando sub-cotizar cuando el LED/acrílico domina el costo.
+  // igualando la estructura de precios de talleres de cartelería y evitando sub-cotizar cuando el LED/neón domina el costo.
   const margenSobreTodo = esCarteleria && datos.margenSobreTodoCarteleria !== false;
   const margen = datos.margenGanancia !== undefined && datos.margenGanancia !== "" 
     ? parseFloat(datos.margenGanancia) 

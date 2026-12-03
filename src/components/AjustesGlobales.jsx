@@ -120,7 +120,7 @@ function AjustesGlobales({
                   ))}
                 </div>
                 <div className="pc-hint">
-                  Cubre flete, gestión y reposición de LEDs, fuentes, acrílico o imanes (editable en cada proyecto).
+                  Cubre flete, gestión y reposición de LEDs, neón flex, fuentes, cables o imanes (editable en cada proyecto).
                 </div>
               </div>
 

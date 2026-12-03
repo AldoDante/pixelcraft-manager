@@ -330,7 +330,7 @@ function CalculadoraForm({
               </div>
               <div className="d-flex flex-wrap gap-3" style={{ fontSize: '0.78rem' }}>
                 <span>
-                  Acrílico: <strong>{(form.datosCarteleria.commercialAreaM2 || 0).toFixed(3)} m²</strong>
+                  Superficie: <strong>{(form.datosCarteleria.commercialAreaM2 || 0).toFixed(3)} m²</strong>
                 </span>
                 <span>
                   LED: <strong>{(form.datosCarteleria.ledToPurchaseMeters || 0).toFixed(1)} m</strong>
@@ -515,7 +515,7 @@ function CalculadoraForm({
                     type="number"
                     min="0"
                     className="form-control pc-input"
-                    placeholder="LEDs, fuente, imanes, acrílico..."
+                    placeholder="Neón flex, tira LED, fuente, cables, imanes..."
                     value={form.insumosExternos}
                     onChange={(e) => setForm({ ...form, insumosExternos: e.target.value })}
                     disabled={calculoFinalizado}
@@ -541,7 +541,7 @@ function CalculadoraForm({
                   <input
                     type="text"
                     className="form-control pc-input"
-                    placeholder="Ej: Tira LED 12V + fuente + acrílico"
+                    placeholder="Ej: Neón flex 12V + fuente + cables"
                     value={form.detalleExtras || ''}
                     onChange={(e) => setForm({ ...form, detalleExtras: e.target.value })}
                     disabled={calculoFinalizado}
@@ -714,7 +714,7 @@ function CalculadoraForm({
                 {/* Merma en insumos + Exterior IP65 */}
                 <div className="row g-3 align-items-center">
                   <div className="col-sm-6">
-                    <label className="pc-label">Merma en neón / acrílico (%)</label>
+                    <label className="pc-label">Merma en neón / LED e insumos (%)</label>
                     <div className="pc-pill-row compact">
                       {[0, 10, 15].map((pct) => (
                         <button
